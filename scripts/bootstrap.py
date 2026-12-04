@@ -17,8 +17,11 @@ test = out / 'test' / 'widget_test.dart'
 if test.exists() and 'MyApp' in test.read_text(): test.unlink()
 manifest = out / 'android/app/src/main/AndroidManifest.xml'
 s = manifest.read_text()
+if 'xmlns:tools=' not in s:
+    s = s.replace('<manifest ' , '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 if 'android.permission.CAMERA' not in s:
-    s = s.replace('<application', '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application', 1)
+    s = s.replace('<application', '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:replace="android:maxSdkVersion" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application', 1)
+s = s.replace('android:maxSdkVersion="29" />', 'android:maxSdkVersion="29" tools:replace="android:maxSdkVersion" />')
 s = s.replace('android:label="sitecam_flutter"', 'android:label="Sitecam Flutter"')
 manifest.write_text(s)
 gradle = out / 'android/app/build.gradle.kts'
