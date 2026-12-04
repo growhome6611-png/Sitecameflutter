@@ -31,4 +31,8 @@ plist = out / 'ios/Runner/Info.plist'
 with plist.open('rb') as f: p = plistlib.load(f)
 p.update({'CFBundleDisplayName': 'Sitecam Flutter', 'NSCameraUsageDescription': 'Chup anh cong truong.', 'NSMicrophoneUsageDescription': 'Quyen micro cho camera (khong dung trong ban thu nghiem).', 'NSPhotoLibraryAddUsageDescription': 'Luu anh cong truong vao thu vien.', 'NSPhotoLibraryUsageDescription': 'Luu anh cong truong vao thu vien.'})
 with plist.open('wb') as f: plistlib.dump(p, f)
+activity = out / 'android/app/src/main/kotlin/com/growhome/sitecam_flutter/MainActivity.kt'
+if not activity.exists():
+    raise RuntimeError(f'Expected generated Kotlin activity: {activity}')
+shutil.copy2(root / 'scripts/MainActivity.kt', activity)
 print(out)

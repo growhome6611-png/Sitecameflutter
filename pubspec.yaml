@@ -1,15 +1,19 @@
 name: sitecam_flutter
 description: Sitecam native camera pilot
 publish_to: 'none'
-version: 7.0.0+1
+version: 7.1.0+2
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
   camera: 0.11.3+1
+  camera_android: 0.10.11+1
   gal: 2.3.2
+  shared_preferences: ^2.5.3
+  image_picker: ^1.2.0
 flutter:
   uses-material-design: true
   assets:
     - assets/sitecam.png
+    - assets/dong_hui_logo.png

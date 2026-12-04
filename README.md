@@ -1,33 +1,20 @@
-# Sitecam Flutter — V7.0.0 Camera Pilot
+# Sitecam Flutter V7.1 – Camera2 + camera UI
 
-Bản mã nguồn thử nghiệm camera độc lập. Không phải bản thay thế V6.9.2. Không kết nối hoặc ghi dữ liệu Drive, không nhập dữ liệu công trình, không đóng dấu ảnh. Package thử nghiệm `com.growhome.sitecam_flutter` khác app cũ. Không gỡ app cũ.
+## Cap nhat GitHub
+Giai nen goi cap nhat, upload cac thu muc assets, lib, scripts va pubspec.yaml, README.md vao ROOT repository. Giu nguyen .github/workflows/build.yml hien tai. Commit vao main; Actions tu chay. Tai artifact sitecam-flutter-android-debug, giai nen APK. Neu Android bao chu ky khong khop, ban debug GitHub moi co the dung khoa khac. Sao luu anh/du lieu can giu truoc khi go ban pilot cu. Khong go Sitecam Web.
 
-## Cách tạo APK qua GitHub (không cần Android Studio trên máy cá nhân)
-1. Tạo repository riêng `sitecam-flutter`, ưu tiên Private. Giải nén ZIP, đưa toàn bộ nội dung thư mục vào gốc repo, bao gồm `.github/workflows/build.yml` (thư mục ẩn). Có thể dùng GitHub Desktop hoặc Git.
-2. Mở Actions → Build Sitecam Flutter pilot → Run workflow (hoặc push lên main/master). Nếu upload qua trình duyệt làm mất thư mục ẩn, tạo file workflow đúng đường dẫn trong GitHub.
-3. Khi workflow xanh, mở run → Artifacts → tải `sitecam-flutter-android-debug`, giải nén lấy `app-debug.apk`. APK này ký debug, chỉ dùng thử. Android có thể yêu cầu cho phép cài app từ nguồn này. Không tắt Play Protect. Chữ ký debug của các máy build khác nhau có thể không tương thích khi cập nhật.
-4. Cấp quyền camera, thử từng chip camera, nút zoom nhỏ hơn 1 nếu có. Chụp cùng vị trí, so sánh với camera hệ thống 0.5/0.6x. Mở biểu tượng i, sao chép chẩn đoán gửi lại. Thử lưu ảnh vào thư viện và xoay điện thoại.
+## Thay doi
+- Flutter camera_android (Camera2), thay CameraX tren Android; iOS/web van dung plugin mac dinh.
+- Native Android diagnostic: model, OS, camera ID public, physical-only, focal length, sensor size, logical camera and zoom ratio range. Physical-only ID is diagnostic only: no direct open implemented.
+- Giao dien camera nen trang, nut chup tron vien den, thanh ong kinh gon, thong bao luu anh tu an. Khung preview van theo camera, chua ep ti le 4:3.
+- Cai dat ten cong trinh, vi tri, bat/tat dau anh; luu local, STT local. Chup anh hoac chon anh tu thu vien, them logo Dong Hui, ngay gio xu ly, STT va noi dung; luu anh co dau PNG; khong dau giu anh goc. Ngay gio nhap anh la ngay gio xu ly, khong phai EXIF goc.
+- Ban web chi xem truoc anh moi nhat; luu thu vien chi mobile.
 
-## Build trên máy tính
-Cài Flutter stable, Android SDK, Java 17 và Python 3. Chạy `flutter doctor` để kiểm tra môi trường.
-```
-python scripts/bootstrap.py
-cd .build/sitecam_flutter
-flutter pub get
-flutter analyze lib
-flutter run
-flutter build apk --debug
-flutter build web --release
-```
-Script sinh cấu trúc Android/iOS/Web trong `.build` riêng, không ghi đè mã nguồn repo. iOS cần macOS/Xcode, cấu hình signing và deployment target >= 13 trước khi chạy thực tế. Bản này chưa có workflow ký iOS.
+## Kiem thu
+1. Mo camera, chon cac camera sau, thu zoom toi thieu; khong gan nhan 0.5x gia neu khong duoc ho tro. Neu thay ong kinh phu, chup cung vi tri de so sanh truong nhin.
+2. Bam i, sao chep toan bo chan doan Camera2. Can biet model va public/physical-only ID de quyet dinh cach tiep theo.
+3. Thu luu anh co dau va khong dau, xoay ngang/doc, thu nhap anh va khoi dong lai de kiem tra cau hinh. PNG co the lon/cham hon JPEG.
+4. Chua co Flutter SDK/Android SDK trong moi truong tao goi: chua chay flutter analyze/build, chua kiem thu thiet bi. Kiem tra Actions va log neu loi.
 
-## Web và Vercel
-Workflow tạo artifact `sitecam-flutter-web`. Giải nén và triển khai nội dung (thư mục chứa index.html) sang một dự án Vercel mới, framework Other/static; có thể chạy `npx vercel --prod` tại thư mục đó sau khi đăng nhập. Không trỏ dự án Vercel hiện hành vào repo thử nghiệm. Web vẫn bị giới hạn trình duyệt; bản pilot web chỉ xem trước ảnh gần nhất, chưa có tải ảnh. Vercel tự động deploy từ repo cần thêm thiết lập build/deploy Flutter, chưa bật trong workflow này.
-
-## Giới hạn / kiểm thử
-- CameraX qua plugin camera; hiển thị camera được hệ điều hành/plugin trả về. Không gán giả 0.5x/0.6x. Zoom tương đối với camera đang chọn; camera riêng loại ultraWide có thể báo 1x. Nếu camera không xuất hiện hoặc min >= 1, cần thử module Android Camera2 riêng; không có bảo đảm hãng cho phép.
-- Ảnh mobile lưu ngay vào thư viện qua Gal; nếu lỗi có thể thử lại khi app còn chạy. Chưa có hàng đợi lưu bền vững sau khi thoát app. Không đóng dấu, chưa tối ưu tốc độ/định hướng ảnh. Không giữ nhiều ảnh trong bộ nhớ.
-- Chưa chạy flutter analyze/build/test vì môi trường tạo gói không có Flutter SDK/Android SDK. Workflow sẽ thực hiện analyze và build; chưa chạy thật trên GitHub. Chưa kiểm tra phần cứng thực tế. Không phải APK sẵn cài.
-
-## Lộ trình chuyển đổi
-V7.0: kiểm chứng camera / lưu ảnh. V7.1: đóng dấu, cấu hình chụp, ghim bản vẽ và offline. V7.2: quản lý dự án, PDF/DXF, ảnh lỗi/cải thiện và báo cáo. V7.3: Google OAuth native và đồng bộ hai chiều tương thích V6.9.2; đọc trước, thử nghiệm thư mục Drive riêng, xác minh cấu trúc ID/checksum, xung đột, lưu tối đa 3 backup hợp lệ; không di chuyển/xóa dữ liệu gốc trước kiểm thử. V7.4: web/iOS, kiểm thử tích hợp và phát hành. Giữ bản web hiện tại đến khi nghiệm thu đầy đủ.
+## Gioi han va lo trinh
+Day la ban pilot, khong thay the Sitecam V6.9.2. Chua chuyen quan ly nhieu cong trinh, PDF/DXF, ghim, ghi chu/anh cai thien, loc to doi, bao cao/in PDF, Drive/OAuth/dong bo, offline hang doi, ngon ngu, dau mat bang. Khong doc/ghi Drive; khong sua repository Sitecam web. Camera2 khong dam bao truy cap ong kinh bi OEM gioi han. Can xac nhan camera truoc, sau do port chuc nang va kiem thu tuong thich du lieu cu.
