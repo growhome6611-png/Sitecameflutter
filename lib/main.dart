@@ -15,9 +15,14 @@ import 'package:image_picker/image_picker.dart';
 import 'workspace.dart';
 import 'stamp_style.dart';
 import 'stamp_layout.dart';
+import 'backup_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
+    try{final startup=await backupChannel.invokeMapMethod<String,dynamic>('startup');final storage=await SharedPreferences.getInstance();await storage.reload();if(startup?['workspaceSha']!=backupWorkspaceSha(storage))throw StateError('Workspace preference storage mismatch; editing blocked.');}
+    catch(e){runApp(MaterialApp(home:Scaffold(body:SafeArea(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[const Text('Sitecam — phục hồi dữ liệu / Recovery',style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),const SizedBox(height:12),Text('$e'),const Text('Không xóa dữ liệu ứng dụng. Buộc dừng Sitecam trong cài đặt Android rồi mở lại. / Do not clear app data. Force stop and reopen.'),const SizedBox(height:12),FilledButton(onPressed:()=>SystemNavigator.pop(),child:const Text('Đóng / Close'))]))))));return;}
+  }
   try { final prefs = await SharedPreferences.getInstance(); uiLanguage.value = safeUiLanguage(prefs.getString(uiLanguageKey)); } catch (_) {}
   runApp(const Sitecam());
 }
@@ -449,7 +454,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     return '${m['samples']??0} ảnh · p50 ${m['captureP50']??"—"} / p90 ${m['captureP90']??"—"} ms';
   }
   String report() => [
-    'Sitecam Flutter 8.0.0',
+    'Sitecam Flutter 8.1.0',
     if(android) 'Phục hồi ảnh: ${jobSummary["recoveryDone"]==true?"hoàn tất":"đang kiểm tra"} · đã phục hồi ${jobSummary["recoveredCount"]??0} · thư mục thiếu nhật ký ${jobSummary["orphanCount"]??0} · nhật ký hỏng ${jobSummary["corruptCount"]??0}',
     if(workspace?.loadError!=null) 'Workspace: ${workspace!.loadError}',
     if(android) 'Màn trập thích ứng (chỉ Siêu nhanh): ${fastShutter?"Bật":"Tắt"} · chọn nhánh nhanh ${shutterStats["direct"]??0} / thường ${shutterStats["normal"]??0} · gần nhất ${shutterStats["last"]??"—"}',
@@ -721,8 +726,19 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     setState((){});
   }
 
+  Future<void> showBackup() async {
+    if(!android||busy||workspaceVisible||!mounted)return;
+    if(workspace==null||workspace!.drive.busy||pendingPath!=null||pendingEnqueue!=null){setState(()=>status='Hoàn tất lưu ảnh hoặc đồng bộ trước khi sao lưu.');return;}
+    workspaceVisible=true;
+    if(mounted)setState((){});
+    await release();
+    if(!mounted)return;
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const BackupScreen()));
+    workspaceVisible=false;
+    if(mounted){setState((){});await refreshJobs();if(!paused&&!busy&&controller==null)await reopen();}
+  }
   Future<void> menu(String choice) async {
-    switch(choice){case 'language':await chooseUiLanguage();break;case 'settings':await settings();break;case 'stampAdvanced':await advancedStampSettings();break;case 'scan':await scan();break;case 'diagnostics':await diagnostics();break;case 'native':await legacyMenu();break;case 'system':await externalPhoto(ImageSource.camera);break;case 'identity':await identity();break;}
+    switch(choice){case 'backup':await showBackup();break;case 'language':await chooseUiLanguage();break;case 'settings':await settings();break;case 'stampAdvanced':await advancedStampSettings();break;case 'scan':await scan();break;case 'diagnostics':await diagnostics();break;case 'native':await legacyMenu();break;case 'system':await externalPhoto(ImageSource.camera);break;case 'identity':await identity();break;}
   }
   Widget oldStamp(double width,StampLayout style,Uint8List? logoBytes,{int? maskOverride,int? scaleOverride,String? langOverride}) {
     final mask=maskOverride??(android?stampMask:StampStyle.all);
@@ -823,7 +839,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         if(((jobSummary['orphanCount'] as num?)??0)>0||((jobSummary['corruptCount'] as num?)??0)>0)TextButton(onPressed:busy?null:diagnostics,child:const Text('Kiểm tra dữ liệu phục hồi / Recovery check',style:TextStyle(color:Colors.orangeAccent,fontSize:12))),
         if(failures>0||waiting>0)TextButton(onPressed:busy?null:showQueue,child:Text(failures>0?'${tr('Ảnh lỗi trong hàng đợi')}: $failures':'${tr('Ảnh chờ')}: $waiting',style:TextStyle(color:failures>0?Colors.redAccent:Colors.white70,fontSize:12))),
         PopupMenuButton<String>(tooltip:tr('Công cụ'),enabled:!busy,onSelected:menu,itemBuilder:(ctx)=>[
-          const PopupMenuItem(value:'language',child:UiText('Ngôn ngữ giao diện')),const PopupMenuItem(value:'settings',child:UiText('Cài đặt dấu ảnh')),if(android)const PopupMenuItem(value:'stampAdvanced',child:UiText('Mẫu dấu nâng cao')),const PopupMenuItem(value:'diagnostics',child:UiText('Chẩn đoán camera')),const PopupMenuItem(value:'scan',child:UiText('Quét lại camera')),
+          if(android)const PopupMenuItem(value:'backup',child:UiText('Sao lưu & dung lượng')),const PopupMenuItem(value:'language',child:UiText('Ngôn ngữ giao diện')),const PopupMenuItem(value:'settings',child:UiText('Cài đặt dấu ảnh')),if(android)const PopupMenuItem(value:'stampAdvanced',child:UiText('Mẫu dấu nâng cao')),const PopupMenuItem(value:'diagnostics',child:UiText('Chẩn đoán camera')),const PopupMenuItem(value:'scan',child:UiText('Quét lại camera')),
           if(android)const PopupMenuItem(value:'native',child:Text('Camera1 Native')),if(android)const PopupMenuItem(value:'system',child:UiText('Camera máy')),if(android)const PopupMenuItem(value:'identity',child:UiText('Thông tin đăng ký Xiaomi')),
         ],icon:const Icon(Icons.settings_outlined,color:Colors.white70,size:21)),
       ])),

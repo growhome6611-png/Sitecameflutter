@@ -247,6 +247,7 @@ class FastPhotos private constructor(private val context: Context) {
             j.put("processMs",android.os.SystemClock.elapsedRealtime()-started);j.remove("error");write(dir,j)
         }catch(e:Exception){j.put("state","error");j.put("error",e.message?:e.javaClass.simpleName);try{write(dir,j)}catch(_:Exception){}}
     }
+    fun backupReady():Boolean { if(!recoveryDone||orphanCount>0||corruptCount>0)return false;val s=indexed().summary();return s["pending"]==0&&s["errors"]==0 }
     fun resume(){if(recoveryStarted.compareAndSet(false,true))stage.execute{try{recoverAtStartup()}finally{recoveryDone=true}}}
     private fun thumbnail(id:String):ByteArray? {
         val f=File(job(id),"photo.jpg");if(!f.isFile)return null

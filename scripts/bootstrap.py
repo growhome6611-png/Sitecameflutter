@@ -59,7 +59,7 @@ shutil.copy2(root / 'scripts/MainActivity.kt', activity)
 shutil.copy2(root / 'scripts/LegacyCameraActivity.kt', activity.parent / 'LegacyCameraActivity.kt')
 shutil.copy2(root / 'scripts/FastPhotos.kt', activity.parent / 'FastPhotos.kt')
 shutil.copy2(root / 'scripts/WorkspaceFiles.kt', activity.parent / 'WorkspaceFiles.kt')
-for name in ('DxfDrawing.kt', 'SitecamReports.kt', 'PhotoIndex.kt', 'RawStaging.kt', 'PdfDetailGeometry.kt', 'AssetFingerprint.kt', 'StampStyle.kt', 'StampLayout.kt', 'QualityDashboard.kt'):
+for name in ('DxfDrawing.kt', 'SitecamReports.kt', 'PhotoIndex.kt', 'RawStaging.kt', 'PdfDetailGeometry.kt', 'AssetFingerprint.kt', 'StampStyle.kt', 'StampLayout.kt', 'QualityDashboard.kt', 'BackupArchive.kt', 'BackupFiles.kt'):
     shutil.copy2(root / 'scripts' / name, activity.parent / name)
 from patch_camera import prepare
 prepare(out, flutter)

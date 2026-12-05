@@ -24,12 +24,22 @@ class MainActivity : FlutterActivity() {
     private val requestLegacy = 731
     private val requestDrawing = 732
     private val requestLogo = 733
+    private val requestBackup = 734
+    private var backupResult: MethodChannel.Result? = null
+    private var backupAction = ""
+    private var backupWorkspaceSha: String? = null
+    private val backups by lazy { BackupFiles.get(applicationContext) }
     private var logoResult: MethodChannel.Result? = null
     private var drawingResult: MethodChannel.Result? = null
     private val workspace by lazy { WorkspaceFiles(applicationContext) }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if(requestCode==requestBackup){
+            val pending=backupResult;backupResult=null;val action=backupAction;backupAction="";val sha=backupWorkspaceSha;backupWorkspaceSha=null
+            val uri=data?.data
+            if(pending!=null){if(resultCode==Activity.RESULT_OK&&uri!=null)backups.run(action,uri,pending,expectedWorkspaceSha=sha,ready={FastPhotos.get(applicationContext).backupReady()})else pending.success(null)}
+        }
         if (requestCode == requestDrawing) {
             val pending = drawingResult; drawingResult = null
             val uri = data?.data
@@ -122,7 +132,19 @@ class MainActivity : FlutterActivity() {
                 try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="image/*"},requestLogo)}catch(e:Exception){logoResult=null;result.error("LOGO",e.message,null)}
             }else fastPhotos.handle(call,result)
         }
-        fastPhotos.resume()
+        // Restore staged data before starting the photo index or Dart preferences.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger,"sitecam/backup").setMethodCallHandler{call,result->
+            when(call.method){
+                "startup"->backups.run("startup",null,result){fastPhotos.resume()}
+                "stats","clearThumbs"->backups.run(call.method,null,result)
+                "export","verify","restore"->{
+                    if(backupResult!=null){result.error("BUSY","Backup picker active",null);return@setMethodCallHandler}
+                    backupResult=result;backupAction=call.method;backupWorkspaceSha=call.argument<String>("workspaceSha")
+                    try{val intent=if(call.method=="export")Intent(Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";putExtra(Intent.EXTRA_TITLE,"Sitecam_backup_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss",java.util.Locale.US).format(java.util.Date())}.zip")}else Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*"};intent.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(intent,requestBackup)}catch(e:Exception){backupResult=null;backupAction="";backupWorkspaceSha=null;result.error("BACKUP",e.message,null)}
+                }
+                else->result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/workspace").setMethodCallHandler { call, result ->
             if(call.method == "pick") {
                 if(drawingResult != null){result.error("BUSY","File picker active",null);return@setMethodCallHandler}
