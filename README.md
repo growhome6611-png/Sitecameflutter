@@ -1,5 +1,8 @@
 # Sitecam Flutter V8.3.3 – Fixed signing release
 
+**V8.3.3 CI hotfix (2026-12-05):** the Dashboard widget test now sets an explicit locale and localization delegates, checks Vietnamese and English separately, and retains the read-only metadata assertions. The runtime source, package, version, signing workflow and Drive data are unchanged. Flutter SDK is unavailable locally; the signed workflow must pass all tests before publishing.
+
+
 See [setup/HUONG_DAN_V833.md](setup/HUONG_DAN_V833.md) for signing key recovery, GitHub Secrets, certificate verification, and safe migration. Build 8.3.3+26; application ID and data formats unchanged. No release key is supplied; existing user build.yml must be preserved. New manual signed workflow fails closed on wrong certificate and verifies the built APK before upload. Web V8.3.2 is unchanged.
 
 # Sitecam Flutter V8.3.1 - Tap watermark & pin capture (Android preview)
