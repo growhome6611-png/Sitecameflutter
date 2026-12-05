@@ -26,7 +26,9 @@ class SitecamReports(private val context:Context,private val workspace:Workspace
         text(c,"SITECAM | BÁO CÁO HIỆN TRƯỜNG",101f,28f,460,16f,2,true);text(c,project,101f,52f,460,14f,2,true)
         val line=Paint().apply{color=Color.BLACK;strokeWidth=.7f};c.drawLine(28f,84f,567f,84f,line)
         var y=92f;y+=text(c,"${item["drawing"]?:"Ảnh hiện trường"}  |  ${item["team"]?:""}",28f,y,539,13f,3,true)+6
-        y+=text(c,"${item["note"]?:""}\n${item["status"]?:""}",28f,y,539,12f,6)+8
+        val meta=if(item["repeats"]!=null||item["repairDays"]!=null||item["severity"]!=null) "\nLặp: ${item["repeats"]?:1} | Cải thiện: ${item["repairDays"]?:1} ngày | Mức: ${item["severity"]?:"B"} | Hạn: ${item["deadline"]?:""}" else ""
+        y+=text(c,"${item["note"]?:""}\n${item["status"]?:""}",28f,y,539,12f,6)+4
+        if(meta.isNotBlank())y+=text(c,meta.trim(),28f,y,539,11f,2)+4
         val id=item["drawingId"] as? String
         if(id!=null){val m=workspace.pinBitmap(id,item["pdf"]==true,item["dxf"]==true,(item["page"] as? Number)?.toInt()?:0,(item["x"] as? Number)?.toDouble()?:.5,(item["y"] as? Number)?.toDouble()?:.5);try{fit(c,m,RectF(28f,y,567f,y+155))}finally{m.recycle()};y+=162}
         val before=item["before"];val after=item["after"];val single=item["job"]

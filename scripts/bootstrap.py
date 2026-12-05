@@ -61,4 +61,6 @@ shutil.copy2(root / 'scripts/FastPhotos.kt', activity.parent / 'FastPhotos.kt')
 shutil.copy2(root / 'scripts/WorkspaceFiles.kt', activity.parent / 'WorkspaceFiles.kt')
 for name in ('DxfDrawing.kt', 'SitecamReports.kt'):
     shutil.copy2(root / 'scripts' / name, activity.parent / name)
+from patch_camera import prepare
+prepare(out, flutter)
 print(out)

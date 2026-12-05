@@ -1,3 +1,26 @@
+# Sitecam Flutter V7.7 – Full FOV & Ghim cổ điển (Android)
+
+Cập nhật từ V7.6.1, giữ bản sửa DXF. Không đổi package name, khóa workspace, vùng đồng bộ Drive V75 hay dữ liệu ảnh cũ.
+
+## Cập nhật
+- Giải nén ZIP, tải toàn bộ nội dung vào thư mục gốc GitHub hiện tại, ghi đè các file trùng tên. Đặc biệt phải có `scripts/patch_camera.py` và `scripts/bootstrap.py`. Giữ `.github/workflows/build.yml` đang dùng.
+- GitHub Actions sẽ chạy `bootstrap.py`, giải quyết camera_android 0.10.11+1 và tạo bản sao cục bộ trong `.build/sitecam_flutter/sitecam_camera_android`, vá đúng phiên bản đã ghim rồi dùng dependency override tại thư mục build. Không chỉnh sửa pub cache. Nếu mã thư viện khác dự kiến, dừng build với thông báo lỗi. Phương án này dành cho ứng dụng chụp ảnh tĩnh, chưa hỗ trợ quay video bằng cấu hình đã vá.
+- Chọn chất lượng tại Cài đặt dấu ảnh: Siêu nhanh / Tiêu chuẩn (mặc định) / Chi tiết. Kích thước JPEG 4:3 và preview được chọn từ danh sách Android Camera2. Nếu không hỗ trợ 4:3, ưu tiên bảo toàn ảnh nguồn thay vì crop; tỷ lệ và kích thước thực tế có thể khác mục tiêu. Không đảm bảo góc nhìn chính xác trên mọi HAL.
+- Đóng dấu ảnh Android theo hàng đợi cũ, xoay EXIF và resize tỷ lệ thuận; không crop. Giữ ảnh gốc. Chẩn đoán hiển thị kích thước preview, ảnh gốc/ảnh xuất gần nhất, active array và các kích thước JPEG được hỗ trợ.
+- Chạm ghim để thấy ba nút chụp lỗi, chụp cải thiện, xóa; ảnh thu nhỏ và ghi chú. Chạm ngoài hoặc sau 7 giây để ẩn. Ghi chú nền xanh đậm có năm trường như V6.9.2, Enter chuyển mục. Lưu repeats (1–30), repairDays (1–365), severity, contractor/team, deadline, trạng thái đã cải thiện. Chỉ xóa ghim chưa liên kết Drive và không có ảnh; không xóa dữ liệu công trình đang dùng. Ghim cũ được giữ nguyên; trường bổ sung có giá trị mặc định khi mở editor. Các trường được giữ trong snapshot đồng bộ Flutter và đưa vào báo cáo.
+
+## Kiểm thử trên điện thoại
+1. Chụp ở 1× cùng vị trí, giữ điện thoại cố định, đủ ba chế độ, so sánh với ứng dụng camera gốc/Today Watermark Camera. Chẩn đoán kiểm tra preview và nguồn JPEG. Nếu kích thước không đúng 4:3, gửi báo cáo chẩn đoán và ảnh gốc không qua ứng dụng chat.
+2. Chụp liên tục 10 ảnh ở chế độ Siêu nhanh, kiểm tra đủ số ảnh, STT và dấu. Thử xoay ngang/dọc.
+3. Tạo ghim, chạm ghim, nhập năm trường (thử Enter), lưu và mở lại; kiểm tra xem ảnh, chụp lỗi/cải thiện, lọc tổ đội, xuất báo cáo. Kiểm tra ghim ở mép bản vẽ và khi zoom.
+4. Đồng bộ trên công trình mẫu, kiểm tra trường mới không mất khi tải về. Không dùng bản Flutter để ghi đè Sitecam Web cũ. Camera siêu rộng Xiaomi vẫn chờ cấp quyền.
+
+Kiểm tra tại môi trường tạo ZIP: cú pháp Python, YAML, cấu trúc dấu ngoặc và 6 phép thử Java cho hàm chọn kích thước (lớp Size mô phỏng). Chưa có Flutter/Android SDK để biên dịch toàn bộ, chưa chạy Dart test hoặc kiểm thử phần cứng. Các mục tiêu độ phân giải/tốc độ chưa được xác nhận trên Mi 10.
+
+---
+
+## Tài liệu phiên bản trước (tham khảo)
+
 # Sitecam Flutter V7.6 – Giao diện Sitecam cũ (Android)
 
 ## Cập nhật V7.6

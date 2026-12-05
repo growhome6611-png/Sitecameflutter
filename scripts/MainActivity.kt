@@ -156,7 +156,10 @@ class MainActivity : FlutterActivity() {
                         val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
                         val logical = Build.VERSION.SDK_INT >= 28 && caps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
                         val zoom = if (Build.VERSION.SDK_INT >= 30) c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.toString() ?: "?" else "API <30"
-                        return "ID $id | $side | focal mm: $f | sensor mm: $size | logical: $logical | zoom ratio: $zoom"
+                        val active=c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                        val streams=c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                        val jpeg=streams?.getOutputSizes(android.graphics.ImageFormat.JPEG)?.joinToString() ?: "?"
+                        return "ID $id | $side | focal mm: $f | sensor mm: $size | logical: $logical | zoom ratio: $zoom | active: $active | JPEG sizes: $jpeg"
                     }
                     for (id in ids) {
                         try {

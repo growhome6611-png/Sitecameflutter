@@ -45,6 +45,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   String project = '', location = '', supervisor = '', nativeReport = '', deepReport = '';
   List<Map<String, dynamic>> legacyCameras = [];
   bool stamp = true;
+  String quality = 'standard';
+  ResolutionPreset get capturePreset => switch(quality){'fast'=>ResolutionPreset.high,'detail'=>ResolutionPreset.ultraHigh,_=>ResolutionPreset.veryHigh};
+  double frameAspect(BuildContext context){final a=controller?.value.aspectRatio??4/3;return MediaQuery.orientationOf(context)==Orientation.landscape?a:1/a;}
   Uint8List? pendingBytes;
   String? pendingName;
   Timer? statusTimer;
@@ -125,6 +128,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         location = prefs?.getString('location') ?? '';
         supervisor = prefs?.getString('supervisor76') ?? '';
         stamp = prefs?.getBool('stamp') ?? true;
+        quality=prefs?.getString('photoQuality77')??'standard';
+        if(!['fast','standard','detail'].contains(quality))quality='standard';
         count = prefs?.getInt('count') ?? 0;
         projectId=prefs?.getString('projectId')??'';
         drawingId=prefs?.getString('drawingId')??'';pinId=prefs?.getString('pinId')??'';photoKind=prefs?.getString('photoKind')??'Ảnh hiện trường';
@@ -226,7 +231,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if (paused || !mounted) return;
     selected = camera;
     torch = false;
-    final next = CameraController(camera, ResolutionPreset.high, enableAudio: false);
+    final next = CameraController(camera, capturePreset, enableAudio: false);
     try {
       await next.initialize();
       if (!mounted || paused) { await next.dispose(); return; }
@@ -291,7 +296,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       final n=count+1;
       final mapInfo=<String,dynamic>{};
       if(stamp&&drawingId.isNotEmpty&&pinId.isNotEmpty){for(final p in workspace?.projects??<Map<String,dynamic>>[]){if(p['id']!=projectId)continue;for(final d in maps(p['drawings'])){if(d['id']!=drawingId)continue;for(final pin in maps(d['pins'])){if(pin['id']!=pinId)continue;mapInfo.addAll({'mapPage':pin['page'],'mapPdf':d['pdf']==true,'mapDxf':d['dxf']==true,'mapX':pin['x'],'mapY':pin['y']});}}}}
-      final id=await photosChannel.invokeMethod<String>('enqueue',{'path':photo.path,'project':project,'location':location,'supervisor':supervisor,'time':dateText(taken),'count':n,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp,...mapInfo});
+      final id=await photosChannel.invokeMethod<String>('enqueue',{'path':photo.path,'project':project,'location':location,'supervisor':supervisor,'time':dateText(taken),'count':n,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp,'quality':quality,...mapInfo});
       if(id==null)throw StateError('Không ghi được ảnh gốc');
       count=n;try{await prefs?.setInt('count',count);}catch(_){}
       status='';unawaited(refreshJobs());return;
@@ -326,7 +331,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   String report() => [
-    'Sitecam Flutter 7.6.0',
+    'Sitecam Flutter 7.7.0',
+    'Chất lượng: $quality | Preview: ${controller?.value.previewSize} | Zoom: $zoom',
+    if(jobs.isNotEmpty) 'Ảnh gần nhất: nguồn ${jobs.first['rawWidth']}×${jobs.first['rawHeight']} / xuất ${jobs.first['outWidth']}×${jobs.first['outHeight']}',
     if (android) 'Camera máy: có thể thử qua ứng dụng camera hệ thống; không bảo đảm 0.5×/0.6×.',
     'Backend: ${android ? 'Camera2' : 'camera mặc định'}',
     'Platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}',
@@ -450,12 +457,12 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
     return LayoutBuilder(builder:(context,b){
       final landscape=MediaQuery.orientationOf(context)==Orientation.landscape;
-      final aspect=landscape?4/3:3/4;
+      final aspect=frameAspect(context);
       final w=b.maxWidth, h=b.maxHeight;
       final pw=w/h>aspect?h*aspect:w, ph=pw/aspect;
       final sourceAspect=landscape?c.value.aspectRatio:1/c.value.aspectRatio;
       return Center(child:SizedBox(width:pw,height:ph,child:ClipRect(child:Stack(fit:StackFit.expand,children:[
-        FittedBox(fit:BoxFit.cover,child:SizedBox(width:sourceAspect*400,height:400,child:CameraPreview(c))),
+        FittedBox(fit:BoxFit.contain,child:SizedBox(width:sourceAspect*400,height:400,child:CameraPreview(c))),
         GestureDetector(behavior:HitTestBehavior.translucent,onTapDown:(d)async{if(!ready)return;try{final point=Offset((d.localPosition.dx/pw).clamp(0.0,1.0).toDouble(),(d.localPosition.dy/ph).clamp(0.0,1.0).toDouble());await c.setFocusPoint(point);await c.setExposurePoint(point);}catch(_){}},onScaleStart:(_)=>startZoom=zoom,onScaleUpdate:(d){if(!ready||d.pointerCount<2)return;final target=(startZoom*d.scale).clamp(minZoom,maxZoom).toDouble();setState(()=>zoom=target);},onScaleEnd:(_){if(ready)unawaited(changeZoom(zoom));}),
         if(stamp)Positioned(right:10,top:10,child:IgnorePointer(child:Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:5),decoration:BoxDecoration(color:const Color(0xffe0000a),borderRadius:BorderRadius.circular(8)),child:Text('${count+1}',style:const TextStyle(color:Colors.white,fontSize:28,fontWeight:FontWeight.w700))))),
         if(stamp)Positioned(left:0,right:0,bottom:4,child:GestureDetector(onTap:busy?null:settings,child:oldStamp(pw))),
@@ -510,18 +517,23 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> settings() async {
     final p = TextEditingController(text: project), l = TextEditingController(text: location), u=TextEditingController(text:supervisor);
     bool enabled = stamp;
+    String chosenQuality=quality;
     final result = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
       title: const Text('Cài đặt dấu ảnh'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: p, maxLength: 80, decoration: const InputDecoration(labelText: 'Tên công trình')),
         TextField(controller: l, maxLength: 80, decoration: const InputDecoration(labelText: 'Vị trí / khu vực')),
         TextField(controller: u,maxLength:80,decoration:const InputDecoration(labelText:'Người giám sát')),
+        DropdownButtonFormField<String>(initialValue:chosenQuality,isExpanded:true,decoration:const InputDecoration(labelText:'Chất lượng ảnh'),items:const [DropdownMenuItem(value:'fast',child:Text('Siêu nhanh · 1280 × 960')),DropdownMenuItem(value:'standard',child:Text('Tiêu chuẩn · 1920 × 1440')),DropdownMenuItem(value:'detail',child:Text('Chi tiết · 3840 × 2880'))],onChanged:(v){if(v!=null)update(()=>chosenQuality=v);}),
+        const Text('Kích thước mục tiêu; ưu tiên 4:3, không cắt ảnh nguồn.',style:TextStyle(fontSize:12)),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Đóng dấu ảnh'), value: enabled, onChanged: (v) => update(() => enabled = v)),
         const Text('Logo, ngày giờ và STT ảnh. Thông tin nhập được lưu trên thiết bị này.', style: TextStyle(fontSize: 12)),
       ])),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu'))],
     )));
     if (mounted && result == true) {
+      final changeQuality=quality!=chosenQuality;
+      setState(()=>quality=chosenQuality);
       setState(() { if(project!=p.text){projectId='';drawingId='';pinId='';photoKind='Ảnh hiện trường';} project = p.text; location = l.text; supervisor=u.text; stamp = enabled; });
       try {
         await prefs?.setString('project', project);
@@ -529,6 +541,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         await prefs?.setString('location', location);
         await prefs?.setBool('stamp', stamp);
         await prefs?.setString('supervisor76',supervisor);
+        await prefs?.setString('photoQuality77',quality);
+        if(changeQuality&&selected!=null&&!busy)await choose(selected!);
       } catch (_) { if (mounted) setState(() => status = 'Không lưu được cài đặt vào máy'); }
     }
     p.dispose(); l.dispose(); u.dispose();
@@ -572,7 +586,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           if(android)const PopupMenuItem(value:'native',child:Text('Camera1 Native')),if(android)const PopupMenuItem(value:'system',child:Text('Camera máy')),if(android)const PopupMenuItem(value:'identity',child:Text('Thông tin đăng ký Xiaomi')),
         ],icon:const Icon(Icons.settings_outlined,color:Colors.white70,size:21)),
       ])),
-      Expanded(child:LayoutBuilder(builder:(context,b){final aspect=MediaQuery.orientationOf(context)==Orientation.landscape?4/3:3/4;final w=b.maxWidth, h=b.maxHeight;final pw=w/h>aspect?h*aspect:w, ph=pw/aspect;return Align(alignment:Alignment.bottomCenter,child:SizedBox(width:pw,height:ph,child:Stack(fit:StackFit.expand,children:[
+      Expanded(child:LayoutBuilder(builder:(context,b){final aspect=frameAspect(context);final w=b.maxWidth, h=b.maxHeight;final pw=w/h>aspect?h*aspect:w, ph=pw/aspect;return Align(alignment:Alignment.bottomCenter,child:SizedBox(width:pw,height:ph,child:Stack(fit:StackFit.expand,children:[
         Theme(data:ThemeData.dark(),child:preview()),
         if(ready)Positioned(right:5,top:ph*.36,child:Column(mainAxisSize:MainAxisSize.min,children:[
           for(final c in cameras.where((c)=>c.lensDirection==CameraLensDirection.back&&c.name!=selected?.name))Padding(padding:const EdgeInsets.only(bottom:3),child:InkWell(onTap:()=>choose(c),child:Container(padding:const EdgeInsets.all(6),decoration:const BoxDecoration(color:Colors.black54,shape:BoxShape.circle),child:Text(shortLabel(c),style:const TextStyle(color:Colors.white,fontSize:10))))),

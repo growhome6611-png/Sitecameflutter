@@ -47,28 +47,31 @@ class FastPhotos private constructor(private val context: Context) {
         val dir=job(UUID.randomUUID().toString()); check(dir.mkdir())
         try {
             source.copyTo(File(dir,"raw.jpg")); val j=JSONObject()
-            for(k in listOf("project","location","supervisor","time","count","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY")) j.put(k,args[k] ?: JSONObject.NULL)
+            for(k in listOf("project","location","supervisor","time","count","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY","quality")) j.put(k,args[k] ?: JSONObject.NULL)
+            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}; BitmapFactory.decodeFile(File(dir,"raw.jpg").absolutePath,bounds); j.put("rawWidth",bounds.outWidth); j.put("rawHeight",bounds.outHeight);
             j.put("createdMs",System.currentTimeMillis()); j.put("state","pending"); write(dir,j)
             worker.execute { process(dir) }; return dir.name
         } catch(e:Exception) { dir.deleteRecursively(); throw e }
     }
-    private fun oriented(path: String): Bitmap {
+    private fun oriented(path: String, target: Int): Bitmap {
         val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }; BitmapFactory.decodeFile(path,opts)
-        var sample=1; while(maxOf(opts.outWidth,opts.outHeight)/sample > 3200) sample*=2
+        var sample=1; while(maxOf(opts.outWidth,opts.outHeight)/(sample*2) >= target) sample*=2
         val b=BitmapFactory.decodeFile(path,BitmapFactory.Options().apply { inSampleSize=sample }) ?: error("Invalid image")
         val o=try { ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION,1) } catch(_:Exception){1}
         val m=Matrix(); when(o){2->m.setScale(-1f,1f);3->m.setRotate(180f);4->m.setScale(1f,-1f);5->{m.setRotate(90f);m.postScale(-1f,1f)};6->m.setRotate(90f);7->{m.setRotate(-90f);m.postScale(-1f,1f)};8->m.setRotate(-90f)}
         val rotated=if(m.isIdentity) b else Bitmap.createBitmap(b,0,0,b.width,b.height,m,true).also{if(it!==b)b.recycle()}
-        // Center crop to the same 4:3 framing as camera preview, then cap longest edge.
-        val w=rotated.width; val h=rotated.height; val ratio=if(w>=h) 4f/3f else 3f/4f
-        val cw=minOf(w,(h*ratio).toInt()).coerceAtLeast(1); val ch=minOf(h,(w/ratio).toInt()).coerceAtLeast(1)
-        val crop=Bitmap.createBitmap(rotated,(w-cw)/2,(h-ch)/2,cw,ch).also{if(it!==rotated)rotated.recycle()}
-        val scale=minOf(1f,2560f/maxOf(cw,ch)); val resized=if(scale<1) Bitmap.createScaledBitmap(crop,(cw*scale).toInt(),(ch*scale).toInt(),true).also{if(it!==crop)crop.recycle()} else crop
+        // Preserve the full JPEG field of view. Resize proportionally; never crop.
+        val w=rotated.width; val h=rotated.height
+        val scale=minOf(1f,target.toFloat()/maxOf(w,h))
+        val resized=if(scale<1) Bitmap.createScaledBitmap(rotated,(w*scale).toInt().coerceAtLeast(1),(h*scale).toInt().coerceAtLeast(1),true).also{if(it!==rotated)rotated.recycle()} else rotated
         return (resized.copy(Bitmap.Config.ARGB_8888,true)?:error("Cannot allocate bitmap")).also{if(it!==resized)resized.recycle()}
     }
     private fun render(dir: File,j: JSONObject): File {
         val output=File(dir,"photo.jpg"); if(output.isFile && output.length()>0) return output
-        val b=oriented(File(dir,"raw.jpg").absolutePath)
+        val quality=j.optString("quality","legacy")
+        val target=when(quality){"fast"->1280;"detail"->3840;"legacy"->2560;else->1920}
+        val b=oriented(File(dir,"raw.jpg").absolutePath,target)
+        j.put("outWidth",b.width);j.put("outHeight",b.height)
         try {
             if(j.optBoolean("stamp",true)) {
                 val canvas=Canvas(b); val w=b.width.toFloat(); val h=b.height.toFloat(); val p=w*.018f
@@ -96,7 +99,7 @@ class FastPhotos private constructor(private val context: Context) {
                 }
 
             }
-            val tmp=File(dir,"photo.tmp"); tmp.outputStream().use{check(b.compress(Bitmap.CompressFormat.JPEG,90,it))};check(tmp.renameTo(output));return output
+            val tmp=File(dir,"photo.tmp"); tmp.outputStream().use{check(b.compress(Bitmap.CompressFormat.JPEG,when(quality){"fast"->84;"detail"->95;else->90},it))};check(tmp.renameTo(output));return output
         }finally{b.recycle()}
     }
     private fun process(dir: File) {
@@ -129,6 +132,7 @@ class FastPhotos private constructor(private val context: Context) {
                     "retry"->{val d=job(call.argument<String>("id")!!);val j=read(d);if(j.optString("state")=="error"){j.put("state","pending");write(d,j);process(d)};null}
                     "importPhoto"->{val args=call.arguments as Map<*,*>;val id=args["id"] as String;val bytes=args["bytes"] as ByteArray;require(bytes.size in 1..(30*1024*1024));val d=job(id);val f=File(d,"photo.jpg");if(d.exists()){require(f.exists()&&f.readBytes().contentEquals(bytes)){"Photo ID conflict"};val old=read(d);require(old.optString("projectId")==args["projectId"]&&old.optString("drawingId")==args["drawingId"]){"Photo belongs to another project"}}else{require(d.mkdir());try{val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt);require(opt.outWidth>0&&opt.outHeight>0);f.writeBytes(bytes);val j=JSONObject();for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp","createdMs"))j.put(k,args[k]?:JSONObject.NULL);j.put("state","local");write(d,j)}catch(e:Exception){d.deleteRecursively();throw e}};null}
                     "read"->{val d=job(call.argument<String>("id")!!);val f=File(d,"photo.jpg").takeIf{it.isFile}?:File(d,"raw.jpg");f.readBytes()}
+                    "thumbnail"->{val d=job(call.argument<String>("id")!!);val f=File(d,"photo.jpg");if(!f.isFile)null else {val b=oriented(f.absolutePath,240);try{java.io.ByteArrayOutputStream().use{out->check(b.compress(Bitmap.CompressFormat.JPEG,80,out));out.toByteArray()}}finally{b.recycle()}}}
                     "identity"->{val pi=if(Build.VERSION.SDK_INT>=28)context.packageManager.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)else context.packageManager.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_SIGNATURES);val signatures=if(Build.VERSION.SDK_INT>=28)pi.signingInfo?.apkContentsSigners else pi.signatures;mapOf("package" to context.packageName,"sha1" to (signatures?.map{MessageDigest.getInstance("SHA-1").digest(it.toByteArray()).joinToString(":"){b->"%02X".format(b.toInt() and 255)}}?:emptyList<String>()),"sha256" to (signatures?.map{MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString(":"){b->"%02X".format(b.toInt() and 255)}}?:emptyList<String>()))}
                     else->throw IllegalArgumentException("Unknown method")
                 };main.post{result.success(value)}

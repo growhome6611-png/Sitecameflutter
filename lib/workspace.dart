@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show MatrixUtils;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'drive_sync.dart';
@@ -101,23 +103,87 @@ class DrawingScreen extends StatefulWidget{
 }
 class _DrawingScreenState extends State<DrawingScreen>{
  int page=0;String team='';bool adding=false;bool working=false;bool get blocked=>working||widget.parentBusy;
- void setWorking(bool v){if(!mounted)return;setState(()=>working=v);widget.onWorking?.call(v);}late Future<({Uint8List bytes,int width,int height})> rendered;final transform=TransformationController();
+ void setWorking(bool v){if(!mounted)return;if(v)pinTimer?.cancel();setState((){working=v;if(v)activePin=null;});widget.onWorking?.call(v);}late Future<({Uint8List bytes,int width,int height})> rendered;final transform=TransformationController();
  List get pins=>widget.drawing['pins'] as List;
  @override void initState(){super.initState();final total=(widget.drawing['pages'] as num).toInt();page=(widget.store.prefs.getInt('oldPage76_${widget.drawing['id']}')??0).clamp(0,total-1).toInt();render();}
- @override void dispose(){transform.dispose();super.dispose();}
+ @override void dispose(){pinTimer?.cancel();transform.dispose();super.dispose();}
  void render(){rendered=loadFrame();}
  Future<({Uint8List bytes,int width,int height})> loadFrame()async{final bytes=await filesChannel.invokeMethod<Uint8List>('render',{'id':widget.drawing['id'],'pdf':widget.drawing['pdf'],'dxf':widget.drawing['dxf']==true,'page':page});if(bytes==null)throw StateError('Không tải được trang');final codec=await ui.instantiateImageCodec(bytes);try{final frame=await codec.getNextFrame();try{return (bytes:bytes,width:frame.image.width,height:frame.image.height);}finally{frame.image.dispose();}}finally{codec.dispose();}}
- void change(int n){setState((){page=n;transform.value=Matrix4.identity();render();});widget.store.prefs.setInt('oldPage76_${widget.drawing['id']}',n);}
- Future<void> edit(Map<String,dynamic> pin,{bool fresh=false})async{if(blocked)return;final note=TextEditingController(text:'${pin['note']??''}'),crew=TextEditingController(text:'${pin['team']??''}');bool resolved=pin['resolved']==true;final action=await showDialog<String>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>AlertDialog(title:Text(fresh?'Ghim mới':'Ghim vị trí'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[TextField(controller:note,maxLines:3,maxLength:500,decoration:const InputDecoration(labelText:'Ghi chú lỗi')),TextField(controller:crew,maxLength:80,decoration:const InputDecoration(labelText:'Tổ đội')),SwitchListTile(title:const Text('Đã cải thiện'),value:resolved,onChanged:(v)=>update(()=>resolved=v))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Hủy')),if(!fresh)TextButton(onPressed:()=>Navigator.pop(ctx,'view'),child:const Text('Xem ảnh')),TextButton(onPressed:()=>Navigator.pop(ctx,'capture'),child:const Text('Chụp lỗi')),TextButton(onPressed:()=>Navigator.pop(ctx,'fix'),child:const Text('Ảnh cải thiện')),TextButton(onPressed:()=>Navigator.pop(ctx,'save'),child:const Text('Lưu'))])));if(!mounted){note.dispose();crew.dispose();return;}if(action!=null&&action!='view'){pin['note']=note.text;pin['team']=crew.text;pin['resolved']=resolved;if(fresh)pins.add(pin);try{await widget.store.save();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));note.dispose();crew.dispose();return;}}note.dispose();crew.dispose();if(!mounted)return;if(action=='view'){await Navigator.push(context,MaterialPageRoute(builder:(_)=>PhotoQueue(pinId:pin['id'] as String)));}else if(action=='capture'||action=='fix'){final result=<String,dynamic>{'projectId':widget.project['id'],'project':widget.project['name'],'drawingId':widget.drawing['id'],'pinId':pin['id'],'location':'${widget.drawing['name']} · Trang ${page+1} · ${pin['note']}','kind':action=='fix'?'Ảnh cải thiện':'Ảnh lỗi'};if(widget.onCapture!=null){widget.onCapture!(result);}else{Navigator.pop(context,result);}}else{setState(()=>adding=false);}}
- Future<void> addAt(Offset point,Size size)async{if(blocked)return;if(size.width<=0||size.height<=0)return;await edit({'id':uid(),'page':page,'x':(point.dx/size.width).clamp(0.0,1.0),'y':(point.dy/size.height).clamp(0.0,1.0),'note':'','team':'','resolved':false},fresh:true);}
- Future<void> syncDrawing()async{if(blocked)return;final drive=widget.store.drive;if(drive.account==null||widget.project['driveLink']==null){await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>DrivePanel(store:widget.store,project:widget.project,allowSwitch:false)));if(mounted)setState((){});return;}setWorking(true);try{final result=await drive.sync(widget.project,widget.store.save,drawingId:widget.drawing['id'] as String);if(mounted)await showSyncResult(context,result);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{setWorking(false);}}
+ void change(int n){hidePin();setState((){page=n;transform.value=Matrix4.identity();render();});widget.store.prefs.setInt('oldPage76_${widget.drawing['id']}',n);}
+ Map<String,dynamic>? activePin;
+ Timer? pinTimer;
+ Future<Uint8List?>? activeThumb;
+ bool pinHasPhoto=false;
+ void hidePin(){pinTimer?.cancel();if(mounted)setState(()=>activePin=null);}
+ void armPinTimer(){pinTimer?.cancel();pinTimer=Timer(const Duration(seconds:7),hidePin);}
+ Future<void> selectPin(Map<String,dynamic> pin)async{
+   if(blocked)return;
+   pinTimer?.cancel();setState((){activePin=pin;pinHasPhoto=false;activeThumb=null;adding=false;});
+   armPinTimer();
+   try{final list=(await photoJobs()).where((j)=>j['pinId']==pin['id']&&j['projectId']==widget.project['id']&&j['drawingId']==widget.drawing['id']).toList();
+     if(!mounted||activePin?['id']!=pin['id'])return;
+     final saved=list.where((j)=>j['path']!=null&&['saved','local'].contains(j['state'])).toList();
+     final before=saved.where((j)=>j['kind']!='Ảnh cải thiện').toList();
+     setState((){pinHasPhoto=saved.isNotEmpty;activeThumb=saved.isEmpty?null:photosChannel.invokeMethod<Uint8List>('thumbnail',{'id':(before.isNotEmpty?before.first:saved.first)['id']});});
+   }catch(_){}
+ }
+ String pinCode(Map pin)=>'${pin['code']??pins.indexWhere((p)=>p['id']==pin['id'])+1}';
+ Future<void> capturePin(Map<String,dynamic> pin,bool fix)async{
+   if(blocked)return;pinTimer?.cancel();
+   final result=<String,dynamic>{'projectId':widget.project['id'],'project':widget.project['name'],'drawingId':widget.drawing['id'],'pinId':pin['id'],'location':'${widget.drawing['name']} · Trang ${page+1} · Ghim ${pinCode(pin)}','kind':fix?'Ảnh cải thiện':'Ảnh lỗi'};
+   if(widget.onCapture!=null){widget.onCapture!(result);}else{Navigator.pop(context,result);}
+ }
+ Future<void> viewPin(Map<String,dynamic> pin)async{pinTimer?.cancel();await Navigator.push(context,MaterialPageRoute(builder:(_)=>PhotoQueue(pinId:pin['id'] as String,projectId:widget.project['id'] as String)));if(mounted)await selectPin(pin);}
+ Future<void> deletePin(Map<String,dynamic> pin)async{
+   if(blocked)return;pinTimer?.cancel();
+   try{if(widget.project['driveLink']!=null)throw StateError('Chưa hỗ trợ xóa ghim đã liên kết Drive.');
+     if((await photoJobs()).any((j)=>j['pinId']==pin['id']&&j['projectId']==widget.project['id']))throw StateError('Ghim có ảnh liên kết; không xóa để bảo vệ dữ liệu.');
+     if(!mounted)return;final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Xóa ghim?'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Hủy')),TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Xóa'))]));
+     if(ok==true){for(var i=0;i<pins.length;i++){(pins[i] as Map).putIfAbsent('code',()=> '${i+1}');}final index=pins.indexWhere((p)=>p['id']==pin['id']);if(index<0)return;final removed=pins.removeAt(index);try{await widget.store.save();}catch(_){pins.insert(index,removed);rethrow;}hidePin();}
+   }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{if(mounted&&activePin!=null)armPinTimer();}
+ }
+ Future<void> edit(Map<String,dynamic> pin)async{
+   if(blocked)return;pinTimer?.cancel();
+   final patch=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_ClassicPinEditor(pin:pin));
+   if(!mounted)return;
+   if(patch!=null){final previous=Map<String,dynamic>.from(pin);pin.addAll(patch);try{await widget.store.save();}catch(e){pin..clear()..addAll(previous);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}
+   if(mounted)await selectPin(pin);
+ }
+ Future<void> addAt(Offset point,Size size)async{
+   if(blocked||size.width<=0||size.height<=0)return;
+   setWorking(true);
+   final maxCode=pins.fold<int>(0,(n,p){final c=int.tryParse('${p['code']??pins.indexOf(p)+1}')??0;return c>n?c:n;});
+   // Preserve existing visible numbering before adding/deleting a pin.
+   for(var i=0;i<pins.length;i++){(pins[i] as Map).putIfAbsent('code',()=> '${i+1}');}
+   final pin=<String,dynamic>{'id':uid(),'code':'${maxCode+1}','page':page,'x':(point.dx/size.width).clamp(0.0,1.0),'y':(point.dy/size.height).clamp(0.0,1.0),'note':'','team':'','contractor':'','repeats':1,'repairDays':1,'severity':'medium','quickSeverityCode':'B','foundAt':DateTime.now().toIso8601String(),'resolved':false};
+   pins.add(pin);try{await widget.store.save();}catch(e){pins.remove(pin);if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));return;}finally{setWorking(false);}
+   if(mounted)await selectPin(pin);
+ }
+ Widget roundAction(IconData icon,String label,VoidCallback action,{bool fix=false,bool danger=false})=>Tooltip(message:label,child:Material(color:danger?const Color(0xffd52d35):const Color(0xff087db5),shape:const CircleBorder(side:BorderSide(color:Colors.white,width:2)),elevation:5,child:InkWell(customBorder:const CircleBorder(),onTap:action,child:SizedBox(width:43,height:43,child:Stack(alignment:Alignment.center,children:[Icon(icon,color:Colors.white,size:25),if(fix)const Positioned(right:0,bottom:0,child:Icon(Icons.check_circle,color:Color(0xff5ad38b),size:20))])))));
+ Widget pinOverlay(Map<String,dynamic> pin,Offset anchor,Size viewport){
+   final w=viewport.width,h=viewport.height;if(w<160||h<160||anchor.dx<0||anchor.dy<0||anchor.dx>w||anchor.dy>h)return const SizedBox.shrink();
+   final cardW=(w-12).clamp(80.0,214.0).toDouble();
+   final x=(anchor.dx-cardW/2).clamp(6.0,w-cardW-6).toDouble();
+   final actionTop=(anchor.dy-63).clamp(4.0,h-48).toDouble();
+   final cardTop=(anchor.dy+26<h-84?anchor.dy+26:anchor.dy-153).clamp(4.0,h-76).toDouble();
+   final note='${pin['note']??''}'.trim();final contractor='${pin['contractor']??pin['team']??''}'.trim();
+   return Stack(children:[
+     Positioned(left:(anchor.dx-17).clamp(0.0,w-34).toDouble(),top:(anchor.dy-17).clamp(0.0,h-34).toDouble(),child:IgnorePointer(child:Container(width:34,height:34,decoration:BoxDecoration(border:Border.all(color:const Color(0xff206ca5),width:2))))),
+     Positioned(left:(anchor.dx-70).clamp(4.0,w-146).toDouble(),top:actionTop,child:Row(children:[roundAction(Icons.camera_alt,'Chụp lỗi',()=>capturePin(pin,false)),const SizedBox(width:6),roundAction(Icons.camera_alt,'Chụp ảnh cải thiện',()=>capturePin(pin,true),fix:true),const SizedBox(width:6),roundAction(Icons.delete_outline,'Xóa ghim',()=>deletePin(pin),danger:true)])),
+     Positioned(left:x,top:cardTop,width:cardW,child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+       Material(color:_oldPanel,borderRadius:BorderRadius.circular(8),elevation:3,child:InkWell(onTap:pinHasPhoto?()=>viewPin(pin):()=>capturePin(pin,false),child:Container(width:60,height:64,clipBehavior:Clip.antiAlias,decoration:BoxDecoration(border:Border.all(color:Colors.white,width:2),borderRadius:BorderRadius.circular(8)),child:activeThumb==null?const Icon(Icons.camera_alt,color:_oldBlue):FutureBuilder<Uint8List?>(future:activeThumb,builder:(_,s)=>s.data==null?const Icon(Icons.photo_outlined,color:_oldBlue):Image.memory(s.data!,fit:BoxFit.contain))))),
+       const SizedBox(width:5),Expanded(child:Material(color:const Color(0xe6223e56),borderRadius:BorderRadius.circular(8),elevation:3,child:InkWell(onTap:()=>edit(pin),child:Container(height:64,padding:const EdgeInsets.all(6),decoration:BoxDecoration(border:Border.all(color:Colors.white,width:2),borderRadius:BorderRadius.circular(8)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:Text(note.isEmpty?'Chưa có ghi chú lỗi':note,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:12))),if(contractor.isNotEmpty)Text(contractor,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white70,fontSize:10))])))))
+     ]))
+   ]);
+ }
+ Future<void> syncDrawing()async{if(blocked)return;hidePin();final drive=widget.store.drive;if(drive.account==null||widget.project['driveLink']==null){await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>DrivePanel(store:widget.store,project:widget.project,allowSwitch:false)));if(mounted)setState((){});return;}setWorking(true);try{final result=await drive.sync(widget.project,widget.store.save,drawingId:widget.drawing['id'] as String);if(mounted)await showSyncResult(context,result);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{setWorking(false);}}
  Future<void> drawingReport(String mode)async{if(blocked)return;setWorking(true);try{await exportReport(widget.project,mode,context,drawingId:widget.drawing['id'] as String,team:team);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{setWorking(false);}}
- Future<void> filterTeam()async{if(blocked)return;final teams=pins.map((p)=>'${p['team']??''}').where((v)=>v.isNotEmpty).toSet();final result=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:ListView(shrinkWrap:true,children:[ListTile(title:const Text('Tất cả tổ đội'),onTap:()=>Navigator.pop(ctx,'')),for(final t in teams)ListTile(title:Text(t),trailing:team==t?const Icon(Icons.check):null,onTap:()=>Navigator.pop(ctx,t))])));if(mounted&&result!=null)setState(()=>team=result);}
+ Future<void> filterTeam()async{if(blocked)return;hidePin();final teams=pins.map((p)=>'${p['team']??''}').where((v)=>v.isNotEmpty).toSet();final result=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:ListView(shrinkWrap:true,children:[ListTile(title:const Text('Tất cả tổ đội'),onTap:()=>Navigator.pop(ctx,'')),for(final t in teams)ListTile(title:Text(t),trailing:team==t?const Icon(Icons.check):null,onTap:()=>Navigator.pop(ctx,t))])));if(mounted&&result!=null)setState(()=>team=result);}
  @override Widget build(BuildContext context){
   final total=(widget.drawing['pages'] as num).toInt();
   if(page>=total){page=total-1;render();}
   final body=Column(children:[
-   Padding(padding:const EdgeInsets.fromLTRB(8,0,8,4),child:LayoutBuilder(builder:(ctx,b){final w=((b.maxWidth-30)/7).clamp(30.0,58.0).toDouble();return Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[oldTool(Icons.bolt,'Đặt lại khung hình (zoom)',blocked?null:()=>setState(()=>transform.value=Matrix4.identity()),active:true,size:w),oldTool(Icons.description_outlined,'Xuất PDF báo cáo',blocked?null:()=>drawingReport('report'),size:w),oldTool(Icons.image_outlined,'Xuất ảnh báo cáo',blocked?null:()=>drawingReport('reportImages'),size:w),oldTool(Icons.sync,'Đồng bộ bản vẽ hiện tại',blocked?null:syncDrawing,green:true,size:w),oldTool(Icons.sync_alt,'Đồng bộ toàn công trình',blocked?null:widget.onSyncAll,size:w),oldTool(Icons.location_on_outlined,'Thêm ghim',blocked?null:()=>setState(()=>adding=!adding),active:adding,size:w),oldTool(Icons.filter_alt_outlined,'Lọc tổ đội',blocked?null:filterTeam,active:team.isNotEmpty,size:w)]);})),
+   Padding(padding:const EdgeInsets.fromLTRB(8,0,8,4),child:LayoutBuilder(builder:(ctx,b){final w=((b.maxWidth-30)/7).clamp(30.0,58.0).toDouble();return Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[oldTool(Icons.bolt,'Đặt lại khung hình (zoom)',blocked?null:()=>setState(()=>transform.value=Matrix4.identity()),active:true,size:w),oldTool(Icons.description_outlined,'Xuất PDF báo cáo',blocked?null:()=>drawingReport('report'),size:w),oldTool(Icons.image_outlined,'Xuất ảnh báo cáo',blocked?null:()=>drawingReport('reportImages'),size:w),oldTool(Icons.sync,'Đồng bộ bản vẽ hiện tại',blocked?null:syncDrawing,green:true,size:w),oldTool(Icons.sync_alt,'Đồng bộ toàn công trình',blocked?null:widget.onSyncAll,size:w),oldTool(Icons.location_on_outlined,'Thêm ghim',blocked?null:(){hidePin();setState(()=>adding=!adding);},active:adding,size:w),oldTool(Icons.filter_alt_outlined,'Lọc tổ đội',blocked?null:filterTeam,active:team.isNotEmpty,size:w)]);})),
    Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(visualDensity:VisualDensity.compact,tooltip:'Trang trước',onPressed:!blocked&&page>0?()=>change(page-1):null,icon:const Icon(Icons.chevron_left)),Text('${page+1} / $total',style:const TextStyle(fontSize:16)),IconButton(visualDensity:VisualDensity.compact,tooltip:'Trang sau',onPressed:!blocked&&page+1<total?()=>change(page+1):null,icon:const Icon(Icons.chevron_right)),IconButton(visualDensity:VisualDensity.compact,tooltip:'In báo cáo Wi-Fi',onPressed:blocked?null:()=>drawingReport('print'),icon:const Icon(Icons.print_outlined,size:19))]),
    if(working)const LinearProgressIndicator(minHeight:2),
    if(widget.drawing['dxf']==true)const Padding(padding:EdgeInsets.symmetric(horizontal:8),child:Text('DXF ASCII: xem cơ bản, kiểm tra với bản PDF gốc.',style:TextStyle(fontSize:11,color:Colors.brown))),
@@ -128,17 +194,45 @@ class _DrawingScreenState extends State<DrawingScreen>{
     final im=s.data!;
     return LayoutBuilder(builder:(context,box){
      final width=(box.maxWidth-20).clamp(1.0,double.infinity).toDouble();final size=Size(width,width*im.height/im.width);
-     return InteractiveViewer(transformationController:transform,alignment:Alignment.topLeft,constrained:false,boundaryMargin:const EdgeInsets.all(10),minScale:.7,maxScale:8,child:Padding(padding:const EdgeInsets.all(10),child:SizedBox(width:size.width,height:size.height,child:GestureDetector(
-      behavior:HitTestBehavior.opaque,onTapUp:adding&&!blocked?(d)=>addAt(d.localPosition,size):null,onLongPressStart:blocked?null:(d)=>addAt(d.localPosition,size),
-      child:Stack(clipBehavior:Clip.hardEdge,children:[Positioned.fill(child:Image.memory(im.bytes,fit:BoxFit.fill)),
-       for(final raw in pins.where((p)=>p['page']==page&&(team.isEmpty||p['team']==team)))Positioned(left:(raw['x'] as num).toDouble()*size.width-12,top:(raw['y'] as num).toDouble()*size.height-12,child:GestureDetector(onTap:()=>edit((raw as Map).cast<String,dynamic>()),child:Container(width:24,height:24,alignment:Alignment.center,decoration:BoxDecoration(color:raw['resolved']==true?const Color(0xff139e54):const Color(0xffd9262b),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:1.5)),child:Text('${pins.indexOf(raw)+1}',style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w700)))))
-      ])))));
+     final viewport=Size(box.maxWidth,box.maxHeight);
+     return Stack(children:[
+       Positioned.fill(child:InteractiveViewer(transformationController:transform,alignment:Alignment.topLeft,constrained:false,boundaryMargin:const EdgeInsets.all(10),minScale:.7,maxScale:8,onInteractionStart:(d){if(d.pointerCount>1)hidePin();},child:Padding(padding:const EdgeInsets.all(10),child:SizedBox(width:size.width,height:size.height,child:GestureDetector(
+        behavior:HitTestBehavior.opaque,onTapUp:blocked?null:(d){if(adding){unawaited(addAt(d.localPosition,size));}else{hidePin();}},onLongPressStart:blocked?null:(d)=>addAt(d.localPosition,size),
+        child:Stack(clipBehavior:Clip.hardEdge,children:[Positioned.fill(child:Image.memory(im.bytes,fit:BoxFit.fill)),
+         for(final raw in pins.where((p)=>p['page']==page&&(team.isEmpty||p['team']==team)))Positioned(left:(raw['x'] as num).toDouble()*size.width-12,top:(raw['y'] as num).toDouble()*size.height-12,child:GestureDetector(onTap:()=>selectPin((raw as Map).cast<String,dynamic>()),child:Container(width:24,height:24,alignment:Alignment.center,decoration:BoxDecoration(color:raw['resolved']==true?const Color(0xff139e54):const Color(0xffd9262b),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:1.5)),child:Text(pinCode(raw),style:const TextStyle(color:Colors.white,fontSize:12,fontWeight:FontWeight.w700)))))
+        ])))))),
+       if(activePin!=null&&!blocked)ValueListenableBuilder<Matrix4>(valueListenable:transform,builder:(_,matrix,child){final pin=activePin!;final point=MatrixUtils.transformPoint(matrix,Offset(10+(pin['x'] as num).toDouble()*size.width,10+(pin['y'] as num).toDouble()*size.height));return pinOverlay(pin,point,viewport);}),
+     ]);
     });
    })))
   ]);
   if(widget.embedded)return body;
   return PopScope(canPop:!working,child:Scaffold(appBar:AppBar(title:const Text('Mặt bằng & ghim ảnh')),body:body));
  }
+}
+
+class _ClassicPinEditor extends StatefulWidget {
+ const _ClassicPinEditor({required this.pin});
+ final Map<String,dynamic> pin;
+ @override State<_ClassicPinEditor> createState()=>_ClassicPinEditorState();
+}
+class _ClassicPinEditorState extends State<_ClassicPinEditor>{
+ final form=GlobalKey<FormState>();
+ late final TextEditingController issue,contractor,repeats,days,severity;
+ late bool resolved;
+ @override void initState(){super.initState();final p=widget.pin;issue=TextEditingController(text:'${p['note']??''}');contractor=TextEditingController(text:'${p['contractor']??p['team']??''}');repeats=TextEditingController(text:'${p['repeats']??1}');days=TextEditingController(text:'${p['repairDays']??1}');severity=TextEditingController(text:'${p['quickSeverityCode']??({'low':'A','medium':'B','high':'C','critical':'D'}[p['severity']]??'B')}');resolved=p['resolved']==true;}
+ @override void dispose(){for(final c in [issue,contractor,repeats,days,severity]){c.dispose();}super.dispose();}
+ void save(){if(!form.currentState!.validate())return;final code=severity.text.trim().toUpperCase(),d=int.parse(days.text),n=int.parse(repeats.text);final found=DateTime.tryParse('${widget.pin['foundAt']??''}')??DateTime.now();final due=DateTime(found.year,found.month,found.day+d);final date=due.toIso8601String().split('T').first;Navigator.pop(context,<String,dynamic>{'note':issue.text.trim(),'team':contractor.text.trim(),'contractor':contractor.text.trim(),'repeats':n,'repairDays':d,'severity':{'A':'low','B':'medium','C':'high','D':'critical'}[code],'quickSeverityCode':code,'foundAt':found.toIso8601String(),'deadline':date,'resolved':resolved});}
+ Widget field(String name,TextEditingController controller,String hint,{bool first=false,int? max,bool number=false,bool last=false,String? Function(String?)? validate})=>Container(color:Colors.white,padding:const EdgeInsets.symmetric(horizontal:10,vertical:2),child:Row(children:[ConstrainedBox(constraints:const BoxConstraints(maxWidth:150),child:Text(name,style:const TextStyle(fontSize:14,fontWeight:FontWeight.w600,color:Color(0xff192b39)))),const SizedBox(width:6),Expanded(child:TextFormField(controller:controller,autofocus:first,style:const TextStyle(fontSize:14,color:Color(0xff192b39)),keyboardType:number?TextInputType.number:TextInputType.text,textCapitalization:last?TextCapitalization.characters:TextCapitalization.none,textInputAction:last?TextInputAction.done:TextInputAction.next,inputFormatters:[if(number)FilteringTextInputFormatter.digitsOnly,if(max!=null)LengthLimitingTextInputFormatter(max)],decoration:InputDecoration(hintText:hint,isDense:true,border:InputBorder.none,contentPadding:const EdgeInsets.symmetric(vertical:12),errorMaxLines:2),validator:validate,onEditingComplete:(){},onFieldSubmitted:(_){if(last)save();else FocusScope.of(context).nextFocus();}))]));
+ String? bounded(String? v,int max){final n=int.tryParse(v??'');return n==null||n<1||n>max?'1–$max':null;}
+ @override Widget build(BuildContext context)=>Dialog(alignment:Alignment.bottomCenter,insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:10),backgroundColor:const Color(0xff1e3b52),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13),side:const BorderSide(color:Colors.white,width:2)),child:SingleChildScrollView(padding:const EdgeInsets.all(11),child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+  const Text('Ghi chú cho ghim',style:TextStyle(color:Colors.white,fontSize:17,fontWeight:FontWeight.w700)),const SizedBox(height:9),
+  Container(clipBehavior:Clip.antiAlias,decoration:BoxDecoration(color:Colors.white,border:Border.all(color:const Color(0xff68b7ef),width:2),borderRadius:BorderRadius.circular(10)),child:Column(children:[
+   field('Miêu tả lỗi:',issue,'Nhập nội dung lỗi',first:true,max:500),const Divider(height:1),field('Thầu phụ:',contractor,'Tên thầu phụ',max:80),const Divider(height:1),field('Số lần lặp lại:',repeats,'1',number:true,max:2,validate:(v)=>bounded(v,30)),const Divider(height:1),field('Thời gian cải thiện:',days,'1',number:true,max:3,validate:(v)=>bounded(v,365)),const Divider(height:1),field('Mức độ lỗi:',severity,'A/B/C/D',last:true,max:1,validate:(v)=>['A','B','C','D'].contains(v?.toUpperCase())?null:'A/B/C/D'),
+  ])),const SizedBox(height:8),const Text('A = Nhẹ · B = Trung bình · C = Nặng · D = Nghiêm trọng. Nhấn Enter để chuyển mục tiếp theo. Thời gian tính theo ngày.',style:TextStyle(color:Color(0xffd1e6f2),fontSize:11)),
+  Row(children:[Checkbox(value:resolved,onChanged:(v)=>setState(()=>resolved=v??false),side:const BorderSide(color:Colors.white),activeColor:const Color(0xff138bd6)),const Text('Đã cải thiện',style:TextStyle(color:Colors.white,fontSize:13))]),
+  Row(children:[Expanded(child:FilledButton(onPressed:()=>Navigator.pop(context),style:FilledButton.styleFrom(backgroundColor:_oldPanel,foregroundColor:_oldBlue,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8))),child:const Text('Hủy'))),const SizedBox(width:8),Expanded(child:FilledButton(onPressed:save,style:FilledButton.styleFrom(backgroundColor:const Color(0xff138bd6),foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8))),child:const Text('Lưu')))])
+ ]))));
 }
 
 Future<void> showSyncResult(BuildContext context,String result)async{if(!context.mounted)return;await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Kết quả đồng bộ'),content:SingleChildScrollView(child:SelectableText(result)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))]));}
@@ -150,7 +244,7 @@ Future<void> exportReport(Map<String,dynamic> project,String mode,BuildContext c
     for(final pin in maps(d['pins']).where((p)=>team.isEmpty||p['team']==team)){
       final pics=jobs.where((j)=>j['pinId']==pin['id']&&j['drawingId']==d['id']).toList()..sort((a,b)=>((a['createdMs'] as num?)??0).compareTo((b['createdMs'] as num?)??0));
       final before=pics.where((j)=>j['kind']!='Ảnh cải thiện').toList(),after=pics.where((j)=>j['kind']=='Ảnh cải thiện').toList();
-      final base=<String,dynamic>{'drawing':'${d['name']} · Trang ${(pin['page'] as num).toInt()+1}','drawingId':d['id'],'pdf':d['pdf'],'dxf':d['dxf']==true,'page':pin['page'],'x':pin['x'],'y':pin['y'],'note':pin['note'],'status':pin['resolved']==true?'Đã cải thiện':'Chưa xử lý','team':pin['team']};
+      final base=<String,dynamic>{'drawing':'${d['name']} · Trang ${(pin['page'] as num).toInt()+1}','drawingId':d['id'],'pdf':d['pdf'],'dxf':d['dxf']==true,'page':pin['page'],'x':pin['x'],'y':pin['y'],'note':pin['note'],'repeats':pin['repeats'],'repairDays':pin['repairDays'],'severity':pin['quickSeverityCode'],'deadline':pin['deadline'],'status':pin['resolved']==true?'Đã cải thiện':'Chưa xử lý','team':pin['team']};
       final count=before.length>after.length?before.length:after.length;
       for(var i=0;i<(count==0?1:count);i++){items.add({...base,if(i<before.length)'before':before[i]['id'],if(i<before.length)'beforeTime':before[i]['time'],if(i<after.length)'after':after[i]['id'],if(i<after.length)'afterTime':after[i]['time']});}
     }
