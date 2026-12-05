@@ -47,7 +47,7 @@ class FastPhotos private constructor(private val context: Context) {
         val dir=job(UUID.randomUUID().toString()); check(dir.mkdir())
         try {
             source.copyTo(File(dir,"raw.jpg")); val j=JSONObject()
-            for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY")) j.put(k,args[k] ?: JSONObject.NULL)
+            for(k in listOf("project","location","supervisor","time","count","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY")) j.put(k,args[k] ?: JSONObject.NULL)
             j.put("createdMs",System.currentTimeMillis()); j.put("state","pending"); write(dir,j)
             worker.execute { process(dir) }; return dir.name
         } catch(e:Exception) { dir.deleteRecursively(); throw e }
@@ -71,19 +71,30 @@ class FastPhotos private constructor(private val context: Context) {
         val b=oriented(File(dir,"raw.jpg").absolutePath)
         try {
             if(j.optBoolean("stamp",true)) {
-                val canvas=Canvas(b); val u=minOf(b.width,b.height)/720f; val p=16*u; val logoW=b.width*.16f
-                val text=listOf(j.optString("project",""),j.optString("location",""),j.optString("time"," ")+"  |  #"+j.optInt("count")).filter{it.isNotBlank()}.joinToString("\n")
-                val paint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;textSize=20*u;typeface=Typeface.create("sans-serif",Typeface.BOLD)}
-                val boxW=b.width*.77f; val layout=StaticLayout.Builder.obtain(text,0,text.length,paint,(boxW-2*p).toInt().coerceAtLeast(1)).setAlignment(Layout.Alignment.ALIGN_NORMAL).setMaxLines(5).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
-                val left=b.width-boxW-p; val top=b.height-layout.height-3*p
-                canvas.drawRoundRect(RectF(left,top,left+boxW,b.height-p),8*u,8*u,Paint().apply{color=0xb3000000.toInt()})
-                canvas.save();canvas.translate(left+p,top+p);layout.draw(canvas);canvas.restore()
+                val canvas=Canvas(b); val w=b.width.toFloat(); val h=b.height.toFloat(); val p=w*.018f
+                fun value(k:String)=if(j.isNull(k)) "" else j.optString(k,"")
+                val headerW=w*.58f;val headerH=w*.09f;val logoW=headerH
+                val font=w/28f;val lineH=font*1.34f;val top=(h-headerH-lineH*3-p*2).coerceAtLeast(p)
+                val bold=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;typeface=Typeface.create("sans-serif",Typeface.BOLD);textSize=font}
+                fun textLine(text:String,x:Float,y:Float,maxW:Float,paint:Paint){val safe=android.text.TextUtils.ellipsize(text,TextPaint(paint),maxW.coerceAtLeast(1f),android.text.TextUtils.TruncateAt.END).toString();canvas.drawText(safe,x,y,paint)}
+                val header=Paint(Paint.ANTI_ALIAS_FLAG).apply{shader=LinearGradient(0f,top,headerW,top,0xff204b89.toInt(),0x00204b89,Shader.TileMode.CLAMP)}
+                canvas.drawRect(0f,top,headerW,top+headerH,header)
+                canvas.drawRect(0f,top,logoW,top+headerH,Paint().apply{color=Color.WHITE})
+                val logo=context.assets.open("flutter_assets/assets/dong_hui_logo.png").use{BitmapFactory.decodeStream(it)}
+                if(logo!=null){try{val scale=minOf(logoW/logo.width,headerH/logo.height);val lw=logo.width*scale;val lh=logo.height*scale;canvas.drawBitmap(logo,null,RectF((logoW-lw)/2,top+(headerH-lh)/2,(logoW+lw)/2,top+(headerH+lh)/2),Paint(Paint.FILTER_BITMAP_FLAG))}finally{logo.recycle()}}
+                bold.textSize=font*1.15f;val baseline=top+headerH/2-(bold.ascent()+bold.descent())/2
+                textLine(value("project").ifBlank{"CÔNG TRÌNH"},logoW+p,baseline,headerW-logoW-2*p,bold)
+                bold.textSize=font;val outline=Paint(bold).apply{color=Color.BLACK;style=Paint.Style.STROKE;strokeWidth=font*.12f;strokeJoin=Paint.Join.ROUND}
+                val lines=listOf("Khu vực thi công: ${value("location")}","Người giám sát: ${value("supervisor")}","Thời gian chụp: ${value("time")}")
+                for((i,line) in lines.withIndex()){val y=top+headerH+p+font+i*lineH;textLine(line,p,y,w-2*p,outline);textLine(line,p,y,w-2*p,bold)}
+                val badge="${j.optInt("count")}";bold.textSize=w*.085f;val bw=maxOf(w*.13f,bold.measureText(badge)+p*2);val bh=w*.115f;val bx=w-bw-p;val by=p
+                canvas.drawRoundRect(RectF(bx,by,bx+bw,by+bh),w*.018f,w*.018f,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xffe0000a.toInt()})
+                canvas.drawText(badge,bx+(bw-bold.measureText(badge))/2,by+bh/2-(bold.ascent()+bold.descent())/2,bold)
                 if(j.optString("drawingId", "").isNotBlank() && j.optString("pinId", "").isNotBlank() && j.has("mapPage") && !j.isNull("mapPage")) {
                     val key=listOf(j.getString("drawingId"),j.getInt("mapPage"),j.getDouble("mapX"),j.getDouble("mapY")).joinToString("|");if(key!=lastMapKey||lastMap==null){val next=drawingFiles.pinBitmap(j.getString("drawingId"),j.optBoolean("mapPdf"),j.optBoolean("mapDxf"),j.getInt("mapPage"),j.getDouble("mapX"),j.getDouble("mapY"));lastMap?.recycle();lastMap=next;lastMapKey=key};val map=lastMap!!
                     run{val maxW=b.width*.35f;val maxH=b.height*.28f;val scale=minOf(maxW/map.width,maxH/map.height);val mw=map.width*scale;val mh=map.height*scale;val mt=(top-mh-p).coerceAtLeast(p);canvas.drawRect(RectF(p-2,mt-2,p+mw+2,mt+mh+2),Paint().apply{color=Color.WHITE});canvas.drawBitmap(map,null,RectF(p,mt,p+mw,mt+mh),Paint(Paint.FILTER_BITMAP_FLAG))}
                 }
-                val logo=context.assets.open("flutter_assets/assets/dong_hui_logo.png").use{BitmapFactory.decodeStream(it)}
-                if(logo!=null){try{val lh=logoW*logo.height/logo.width;canvas.drawBitmap(logo,null,RectF(p,b.height-lh-p,p+logoW,b.height-p),Paint(Paint.FILTER_BITMAP_FLAG))}finally{logo.recycle()}}
+
             }
             val tmp=File(dir,"photo.tmp"); tmp.outputStream().use{check(b.compress(Bitmap.CompressFormat.JPEG,90,it))};check(tmp.renameTo(output));return output
         }finally{b.recycle()}

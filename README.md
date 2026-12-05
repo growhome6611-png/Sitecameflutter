@@ -1,4 +1,15 @@
-# Sitecam Flutter V7.5 – Report, drawing stamp, DXF and Drive pilot
+# Sitecam Flutter V7.6 – Giao diện Sitecam cũ (Android)
+
+## Cập nhật V7.6
+- Đối chiếu sáu ảnh người dùng và mã nguồn Sitecam Web V6.9.2. Dùng lại biểu tượng SVG mặt bằng và Drive (chuyển thành PNG) của bản Web. Camera khung 3:4 / 4:3, nút chụp tròn, nền trắng dưới, dấu tên công trình dải xanh, logo trái, khu vực, người giám sát, ngày giờ và STT đỏ góc trên. Chạm dấu để sửa. Nút chẩn đoán và camera máy vẫn ở menu công cụ.
+- Android JPEG đóng dấu theo kiểu mới trên worker cũ; không thêm việc render vào thao tác chụp. Mặt bằng vẫn được ghép trong ảnh xuất khi chụp từ ghim. Preview chưa hiển thị thumbnail mặt bằng. iOS/Web chưa đồng nhất dấu xuất.
+- Mặt bằng & ghim ảnh: một màn hình, chọn công trình và bản vẽ, thanh công cụ gọn màu xanh, nền bản vẽ xanh đậm, ghim tròn có số, phân trang và lọc tổ đội. Ghi nhớ trang và bản vẽ đã mở. Nút tia sét đặt lại khung hình (không phải hai chế độ render như Web).
+- Google Drive: màn hình kết nối / kiểm tra / mở thư mục, quản lý tên và link dự án, nút Hoàn tất. Kiểm tra link chỉ dùng API đọc thông tin; giữ quy tắc mỗi công trình một thư mục riêng, không đổi link đã liên kết, không xóa các bản vẽ/công trình có dữ liệu hoặc đã đồng bộ. Chỉ bỏ bản vẽ trống chưa đồng bộ khỏi danh sách; không xóa tệp gốc.
+- Giữ các module camera native, báo cáo, DXF, đồng bộ và hàng đợi V7.5. Không đổi package, khóa dữ liệu `workspace74`, tên thư mục `SITECAM_FLUTTER_V75`, schema đồng bộ, hay thiết lập OAuth. Không tự tạo nút 0.6x; vẫn cần quyền Xiaomi.
+- Đây là giao diện Flutter tái dựng, không phải bản Web nhúng và chưa bảo đảm khớp từng pixel. Chưa có toàn bộ chức năng, đa ngôn ngữ và kiểu ghim/dấu tùy chỉnh của Web. Chưa biên dịch Flutter/Gradle hoặc kiểm thử điện thoại/Drive. Kiểm tra delimiter, YAML, Python, assets và ZIP chỉ là kiểm tra tĩnh.
+- Cập nhật bằng cách giải nén và upload toàn bộ thư mục gốc, giữ workflow hiện có. Nếu chữ ký không khớp, không gỡ ứng dụng đang chứa dữ liệu thật; sao lưu trước.
+
+## Nội dung kế thừa V7.5
 
 ## Cập nhật từ V7.4
 Giải nén file ZIP và upload nội dung thư mục gốc lên repository Sitecameflutter (lib, scripts, assets, setup, test, pubspec.yaml, README.md). Giữ `.github/workflows/build.yml` đang chạy. Actions sẽ tạo APK debug và Flutter Web như trước; nếu APK khác chữ ký không gỡ app chứa dữ liệu thật. Package và khóa dữ liệu `workspace74` không đổi, các công trình V7.4 được đọc lại nếu nâng cấp cùng chữ ký.

@@ -1,7 +1,7 @@
 name: sitecam_flutter
 description: Sitecam fast camera and local workspace
 publish_to: 'none'
-version: 7.5.0+6
+version: 7.6.0+7
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
@@ -23,3 +23,5 @@ flutter:
   assets:
     - assets/sitecam.png
     - assets/dong_hui_logo.png
+    - assets/old_plan.png
+    - assets/old_drive.png
