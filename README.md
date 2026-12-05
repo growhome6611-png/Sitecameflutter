@@ -1,3 +1,20 @@
+# Sitecam Flutter V7.8 – Classic Report, Zoom & Flash
+
+Cập nhật từ V7.7. Không đổi package, vùng Drive V75, khóa workspace74, định dạng ảnh hoặc cấu hình camera Full FOV. Giữ patch_camera.py và sửa lỗi DXF.
+
+## Nội dung V7.8
+- Camera: thanh zoom liên tục từ 1× đến tối đa 10× nếu thiết bị hỗ trợ; mức tối đa thực tế theo API camera. Các nút nhanh 1×, 2×, 5× và chụm hai ngón, cập nhật phần cứng khi kéo; chỉ giữ yêu cầu zoom mới nhất trong hàng đợi. Chụp chờ lệnh zoom đang xử lý hoàn tất. Nếu thiết bị hỗ trợ zoom dưới 1× thì giữ nút riêng. Flash dạng đèn liên tục bật/tắt ở góc trên trái khung ngắm, báo nếu không hỗ trợ. Không thay đổi quy trình xử lý JPEG nền hoặc crop của V7.7.
+- Cửa sổ xác nhận báo cáo theo V6.9.2: chọn toàn công trình / bản vẽ, lọc tổ đội, số ghim, thống kê nhà thầu, hai ngôn ngữ (Trung, Việt, Anh), tên công trình, công ty, người lập, sắp xếp, chất lượng. Mặc định Trung–Việt, lưu lựa chọn. Không sửa tên công trình trong dữ liệu khi đổi tiêu đề báo cáo. Chưa hỗ trợ API dịch tự động; nội dung ghi chú và tên riêng giữ nguyên.
+- PDF A4, JPEG từng trang và in Android cùng mẫu: mặt bằng có số ghim theo từng trang bản vẽ, tùy chọn thống kê nhà thầu (đếm ghim duy nhất), danh mục bốn cột STT / ảnh hiện trạng-cải thiện xếp dọc / mô tả / chi tiết. Thời gian, trạng thái và độ nghiêm trọng lấy từ dữ liệu ghim. Ngày hoàn thành chỉ tự ghi khi chuyển từ chưa cải thiện sang đã cải thiện trong editor; dữ liệu cũ thiếu ngày để trống. Ghi chú rất dài có thể cần kiểm tra lại vì bố cục cố định chưa có trang tiếp nối. Báo cáo ảnh vẫn lưu JPG từng trang trong Download/Sitecam, không ZIP. Chưa tái tạo đầy đủ các chỉ số thống kê nâng cao, mã QR, dịch tự động hoặc tự tải báo cáo lên Drive như Web. PDF và ảnh yêu cầu Android 10+ như V7.7; in phụ thuộc dịch vụ in.
+- Giữ nguyên thiết kế ghi chú ghim V7.7. Không có quyền Xiaomi mới; không tạo mức 0.6× giả.
+
+## Cập nhật và kiểm thử
+Upload toàn bộ ZIP đã giải nén vào thư mục gốc Sitecameflutter, giữ workflow build.yml hiện tại. Đảm bảo scripts/patch_camera.py và scripts/bootstrap.py được tải lên. Không gỡ bản chứa dữ liệu thật nếu chữ ký APK không khớp. Kiểm thử zoom 1–10, chụm hai ngón, flash, ảnh chụp thực tế, báo cáo cùng ghim nhiều ảnh, lọc tổ đội, hai ngôn ngữ, thống kê và in. Kiểm tra nội dung dài, mặt bằng ngang/dọc, ảnh trước/sau và độ nét trên PDF.
+
+Kiểm tra trong môi trường tạo ZIP: Kotlin SitecamReports.kt được biên dịch với các lớp Android mô phỏng, kiểm thử nhóm bản vẽ và đếm ghim duy nhất/thống kê (pass), Python syntax, YAML, tính toàn vẹn ZIP. Chưa có Flutter/Android SDK để chạy build APK hoặc kiểm thử trên điện thoại, chưa kiểm tra bố cục PDF thực tế. Camera 1× Full FOV vẫn cần xác nhận phần cứng.
+
+---
+
 # Sitecam Flutter V7.7 – Full FOV & Ghim cổ điển (Android)
 
 Cập nhật từ V7.6.1, giữ bản sửa DXF. Không đổi package name, khóa workspace, vùng đồng bộ Drive V75 hay dữ liệu ảnh cũ.

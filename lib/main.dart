@@ -37,6 +37,11 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   CameraController? controller;
   CameraDescription? selected;
   double minZoom = 1, maxZoom = 1, zoom = 1;
+  double? requestedZoom, queuedZoom;
+  Future<void>? zoomTask;
+  double get displayZoom => requestedZoom ?? zoom;
+  double get sliderMax => maxZoom.clamp(minZoom, 10.0 < minZoom ? minZoom : 10.0).toDouble();
+  double get sliderMin => 1.0.clamp(minZoom, sliderMax).toDouble();
   bool busy = false, paused = false, torch = false;
   String status = 'Đang khởi tạo camera…';
   Uint8List? lastPhoto;
@@ -183,6 +188,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> release() async {
     final old = controller;
     controller = null;
+    queuedZoom=null;
+    await zoomTask;
+    requestedZoom=null;
     if (mounted) setState(() {});
     await old?.dispose();
   }
@@ -199,6 +207,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if (busy || paused || !mounted) return;
     setState(() => busy = true);
     try {
+      await zoomTask;
       await job();
     } catch (e) {
       status = 'Lỗi: $e';
@@ -271,17 +280,41 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     return '$side · $lens · #${cameras.indexOf(c) + 1}';
   }
 
-  Future<void> changeZoom(double value) => run(() async {
-    final target = value.clamp(minZoom, maxZoom).toDouble();
-    await controller!.setZoomLevel(target);
-    zoom = target;
-    status = '';
-  });
+  Future<void> changeZoom(double value) {
+    final c=controller;
+    if(!ready||c==null)return Future.value();
+    final target=value.clamp(minZoom,sliderMax).toDouble();
+    setState((){requestedZoom=target;queuedZoom=target;});
+    return zoomTask ??= drainZoom(c);
+  }
+  Future<void> drainZoom(CameraController c) async {
+    // Yield once so zoomTask is assigned before the drain can complete.
+    await Future<void>.delayed(Duration.zero);
+    try{
+      while(identical(c,controller)&&queuedZoom!=null){
+        final target=queuedZoom!;queuedZoom=null;
+        await c.setZoomLevel(target);
+        if(identical(c,controller))zoom=target;
+      }
+    }catch(e){queuedZoom=null;if(mounted&&identical(c,controller))status='Không chỉnh được zoom: $e';}
+    finally{requestedZoom=null;zoomTask=null;if(mounted)setState((){});}
+  }
 
   Future<void> flash() => run(() async {
-    await controller!.setFlashMode(torch ? FlashMode.off : FlashMode.torch);
-    torch = !torch;
+    final c=controller;if(c==null)return;
+    try{await c.setFlashMode(torch ? FlashMode.off : FlashMode.torch);torch=!torch;status='';}
+    catch(_){status='Camera này không hỗ trợ đèn flash liên tục.';}
   });
+
+  Widget zoomBar(){
+    final lo=sliderMin,hi=sliderMax;
+    return Padding(padding:const EdgeInsets.fromLTRB(10,2,10,0),child:Row(children:[
+      IconButton(tooltip:'Về 1×',onPressed:ready?()=>changeZoom(1):null,icon:const Icon(Icons.zoom_out,color:Color(0xff365c75),size:21)),
+      Expanded(child:SliderTheme(data:SliderTheme.of(context).copyWith(trackHeight:3,thumbShape:const RoundSliderThumbShape(enabledThumbRadius:8),overlayShape:const RoundSliderOverlayShape(overlayRadius:15)),child:Slider(min:lo,max:hi>lo?hi:lo+1,value:displayZoom.clamp(lo,hi).toDouble(),onChanged:ready&&hi>lo?(v)=>changeZoom(v):null))),
+      SizedBox(width:55,child:Text('${displayZoom.toStringAsFixed(1)}×',textAlign:TextAlign.right,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w700))),
+      IconButton(tooltip:'Zoom tối đa',onPressed:ready&&hi>lo?()=>changeZoom(hi):null,icon:const Icon(Icons.zoom_in,color:Color(0xff365c75),size:21)),
+    ]));
+  }
 
   Future<void> capture() => run(() async {
     if (pendingPath != null) { status = 'Hãy lưu lại ảnh chưa lưu hoặc bỏ qua trước khi chụp tiếp.'; return; }
@@ -331,7 +364,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   String report() => [
-    'Sitecam Flutter 7.7.0',
+    'Sitecam Flutter 7.8.0',
     'Chất lượng: $quality | Preview: ${controller?.value.previewSize} | Zoom: $zoom',
     if(jobs.isNotEmpty) 'Ảnh gần nhất: nguồn ${jobs.first['rawWidth']}×${jobs.first['rawHeight']} / xuất ${jobs.first['outWidth']}×${jobs.first['outHeight']}',
     if (android) 'Camera máy: có thể thử qua ứng dụng camera hệ thống; không bảo đảm 0.5×/0.6×.',
@@ -463,7 +496,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       final sourceAspect=landscape?c.value.aspectRatio:1/c.value.aspectRatio;
       return Center(child:SizedBox(width:pw,height:ph,child:ClipRect(child:Stack(fit:StackFit.expand,children:[
         FittedBox(fit:BoxFit.contain,child:SizedBox(width:sourceAspect*400,height:400,child:CameraPreview(c))),
-        GestureDetector(behavior:HitTestBehavior.translucent,onTapDown:(d)async{if(!ready)return;try{final point=Offset((d.localPosition.dx/pw).clamp(0.0,1.0).toDouble(),(d.localPosition.dy/ph).clamp(0.0,1.0).toDouble());await c.setFocusPoint(point);await c.setExposurePoint(point);}catch(_){}},onScaleStart:(_)=>startZoom=zoom,onScaleUpdate:(d){if(!ready||d.pointerCount<2)return;final target=(startZoom*d.scale).clamp(minZoom,maxZoom).toDouble();setState(()=>zoom=target);},onScaleEnd:(_){if(ready)unawaited(changeZoom(zoom));}),
+        GestureDetector(behavior:HitTestBehavior.translucent,onTapDown:(d)async{if(!ready)return;try{final point=Offset((d.localPosition.dx/pw).clamp(0.0,1.0).toDouble(),(d.localPosition.dy/ph).clamp(0.0,1.0).toDouble());await c.setFocusPoint(point);await c.setExposurePoint(point);}catch(_){}},onScaleStart:(_)=>startZoom=displayZoom,onScaleUpdate:(d){if(!ready||d.pointerCount<2)return;unawaited(changeZoom(startZoom*d.scale));}),
         if(stamp)Positioned(right:10,top:10,child:IgnorePointer(child:Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:5),decoration:BoxDecoration(color:const Color(0xffe0000a),borderRadius:BorderRadius.circular(8)),child:Text('${count+1}',style:const TextStyle(color:Colors.white,fontSize:28,fontWeight:FontWeight.w700))))),
         if(stamp)Positioned(left:0,right:0,bottom:4,child:GestureDetector(onTap:busy?null:settings,child:oldStamp(pw))),
 
@@ -580,7 +613,6 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         if(pinId.isNotEmpty)IconButton(tooltip:'Thoát ghim',onPressed:busy?null:clearPin,icon:const Icon(Icons.location_off_outlined,color:Colors.white70)),
         const Spacer(),
         if(failures>0||waiting>0)TextButton(onPressed:busy?null:showQueue,child:Text(failures>0?'$failures ảnh lỗi':'$waiting ảnh chờ',style:TextStyle(color:failures>0?Colors.redAccent:Colors.white70,fontSize:12))),
-        IconButton(tooltip:'Đèn flash',onPressed:ready?flash:null,icon:Icon(torch?Icons.flash_on:Icons.flash_off,color:Colors.white70,size:20)),
         PopupMenuButton<String>(tooltip:'Công cụ',enabled:!busy,onSelected:menu,itemBuilder:(ctx)=>[
           const PopupMenuItem(value:'settings',child:Text('Cài đặt dấu ảnh')),const PopupMenuItem(value:'diagnostics',child:Text('Chẩn đoán camera')),const PopupMenuItem(value:'scan',child:Text('Quét lại camera')),
           if(android)const PopupMenuItem(value:'native',child:Text('Camera1 Native')),if(android)const PopupMenuItem(value:'system',child:Text('Camera máy')),if(android)const PopupMenuItem(value:'identity',child:Text('Thông tin đăng ký Xiaomi')),
@@ -588,15 +620,17 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       ])),
       Expanded(child:LayoutBuilder(builder:(context,b){final aspect=frameAspect(context);final w=b.maxWidth, h=b.maxHeight;final pw=w/h>aspect?h*aspect:w, ph=pw/aspect;return Align(alignment:Alignment.bottomCenter,child:SizedBox(width:pw,height:ph,child:Stack(fit:StackFit.expand,children:[
         Theme(data:ThemeData.dark(),child:preview()),
+        Positioned(left:5,top:5,child:IconButton(tooltip:torch?'Tắt đèn flash':'Bật đèn flash',onPressed:ready?flash:null,style:IconButton.styleFrom(backgroundColor:Colors.black38,foregroundColor:Colors.white),icon:Icon(torch?Icons.flash_on:Icons.flash_off,color:torch?Colors.amber:Colors.white,size:23))),
         if(ready)Positioned(right:5,top:ph*.36,child:Column(mainAxisSize:MainAxisSize.min,children:[
           for(final c in cameras.where((c)=>c.lensDirection==CameraLensDirection.back&&c.name!=selected?.name))Padding(padding:const EdgeInsets.only(bottom:3),child:InkWell(onTap:()=>choose(c),child:Container(padding:const EdgeInsets.all(6),decoration:const BoxDecoration(color:Colors.black54,shape:BoxShape.circle),child:Text(shortLabel(c),style:const TextStyle(color:Colors.white,fontSize:10))))),
-          for(final v in [if(maxZoom>=2&&minZoom<=2)2.0,if(minZoom<=1&&maxZoom>=1)1.0,if(minZoom<.99)minZoom])Padding(padding:const EdgeInsets.only(bottom:4),child:InkWell(onTap:()=>changeZoom(v),child:Container(width:30,height:30,alignment:Alignment.center,decoration:BoxDecoration(shape:BoxShape.circle,color:Colors.black54,border:Border.all(color:(zoom-v).abs()<.05?Colors.white:Colors.transparent,width:1.5)),child:Text(v.toStringAsFixed(v==1||v==2?0:1),style:const TextStyle(color:Colors.white,fontSize:12))))),
+          for(final v in [if(sliderMax>=5&&minZoom<=5)5.0,if(sliderMax>=2&&minZoom<=2)2.0,if(minZoom<=1&&maxZoom>=1)1.0,if(minZoom<.99)minZoom])Padding(padding:const EdgeInsets.only(bottom:4),child:InkWell(onTap:()=>changeZoom(v),child:Container(width:30,height:30,alignment:Alignment.center,decoration:BoxDecoration(shape:BoxShape.circle,color:Colors.black54,border:Border.all(color:(displayZoom-v).abs()<.05?Colors.white:Colors.transparent,width:1.5)),child:Text(v.toStringAsFixed(v==1||v==2?0:1),style:const TextStyle(color:Colors.white,fontSize:12))))),
         ])),
       ])));})),
       ColoredBox(color:Colors.white,child:Column(mainAxisSize:MainAxisSize.min,children:[
         if(status.isNotEmpty)Padding(padding:const EdgeInsets.fromLTRB(12,2,12,0),child:Text(status,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11))),
         if(pendingPath!=null&&!android)Wrap(children:[TextButton(onPressed:busy?null:()=>run(savePending),child:const Text('Lưu lại')),TextButton(onPressed:busy?null:()=>setState((){pendingPath=null;pendingBytes=null;pendingName=null;}),child:const Text('Bỏ qua'))]),
-        Padding(padding:const EdgeInsets.fromLTRB(14,24,14,4),child:Row(children:[
+        if(controller?.value.isInitialized==true)zoomBar(),
+        Padding(padding:const EdgeInsets.fromLTRB(14,8,14,4),child:Row(children:[
           Expanded(child:IconButton(tooltip:'Mặt bằng & ghim',onPressed:android&&!busy?showWorkspace:null,icon:Image.asset('assets/old_plan.png',width:36,height:36))),
           Semantics(button:true,label:'Chụp ảnh',child:InkWell(customBorder:const CircleBorder(),onTap:ready&&pendingPath==null?capture:(!busy&&controller==null?scan:null),child:Container(width:80,height:80,decoration:BoxDecoration(shape:BoxShape.circle,color:Colors.white,border:Border.all(color:ready?const Color(0xff242424):Colors.grey,width:7))))),
           Expanded(child:IconButton(tooltip:'Google Drive',onPressed:android&&!busy?showDrive:null,icon:Image.asset('assets/old_drive.png',width:36,height:36))),
