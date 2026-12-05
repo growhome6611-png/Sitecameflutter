@@ -21,6 +21,20 @@ class UiText extends StatelessWidget {
   @override Widget build(BuildContext context) => Text(tr(data,lang:Localizations.localeOf(context).languageCode),style:style,textAlign:textAlign,maxLines:maxLines,overflow:overflow,softWrap:softWrap);
 }
 const Map<String,List<String>> uiCatalog = {
+  "Phân loại lỗi": ["Issue type", "问题分类", "不具合分類", "문제 유형"],
+  "Lỗi an toàn": ["Safety issue", "安全问题", "安全上の問題", "안전 문제"],
+  "Lỗi chất lượng": ["Quality issue", "质量问题", "品質不具合", "품질 문제"],
+  "Chưa phân loại": ["Unclassified", "未分类", "未分類", "미분류"],
+  "Tiếng chụp ảnh": ["Shutter sound", "快门声音", "シャッター音", "셔터음"],
+  "Thông số hiển thị dấu": ["Watermark fields", "水印显示项", "透かし表示項目", "워터마크 표시 항목"],
+  "Nội dung thi công": ["Work description", "施工内容", "施工内容", "시공 내용"],
+  "Người phụ trách thi công": ["Person in charge", "施工责任人", "施工責任者", "시공 책임자"],
+  "Kiểu nền dấu": ["Background style", "水印背景样式", "背景スタイル", "배경 스타일"],
+  "Đậm": ["Opaque", "不透明", "不透明", "불투명"],
+  "Bán trong suốt": ["Semi-transparent", "半透明", "半透明", "반투명"],
+  "Trong suốt": ["Transparent", "全透明", "透明", "투명"],
+  "Chiều rộng dấu": ["Watermark width", "水印宽度", "透かし幅", "워터마크 너비"],
+
   "Sao lưu & dung lượng": ["Backup & storage", "备份与存储", "バックアップとストレージ", "백업 및 저장 공간"],
   "Dung lượng nội bộ": ["Internal storage", "本地存储", "内部ストレージ", "내부 저장 공간"],
   "Ảnh và nhật ký": ["Photos and journals", "照片及日志", "写真と記録", "사진 및 기록"],
@@ -323,4 +337,6 @@ const Map<String,List<String>> uiCatalog = {
   "Không mở được ảnh": ["Could not open photo", "无法打开照片", "写真を開けません", "사진을 열 수 없습니다"],
   "Đã xuất": ["Exported", "已导出", "出力済み", "내보냄"],
   "Lỗi": ["Error", "错误", "エラー", "오류"],
+  "Chọn mẫu dấu nhanh": ["Quick watermark templates", "快捷水印", "クイック透かし", "빠른 워터마크"],
+  "Chạm để đổi mẫu dấu. Công trình và ghim đang chọn được giữ nguyên.": ["Tap to switch templates. The selected project and pin are kept.", "点击切换水印，保留当前项目及标记。", "タップして切り替えます。工事とピンは保持されます。", "탭하여 변경합니다. 선택된 현장과 핀은 유지됩니다."],
 };

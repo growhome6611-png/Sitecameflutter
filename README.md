@@ -1,3 +1,21 @@
+# Sitecam Flutter V8.3.3 – Fixed signing release
+
+See [setup/HUONG_DAN_V833.md](setup/HUONG_DAN_V833.md) for signing key recovery, GitHub Secrets, certificate verification, and safe migration. Build 8.3.3+26; application ID and data formats unchanged. No release key is supplied; existing user build.yml must be preserved. New manual signed workflow fails closed on wrong certificate and verifies the built APK before upload. Web V8.3.2 is unchanged.
+
+# Sitecam Flutter V8.3.1 - Tap watermark & pin capture (Android preview)
+
+See [setup/HUONG_DAN_V831.md](setup/HUONG_DAN_V831.md) for update and device acceptance steps. Build 8.3.1+24. Based on V8.3 full source; Web V8.3 is unchanged and compatible. No change to package, signing, workspace74 or Drive sync protocol.
+
+- Tap the watermark or red number on live Android camera to open field switches and editable values. The tools menu also opens the sheet when the watermark is disabled. Added optional work description, responsible person and remarks; drawing-location thumbnail remains controlled by its existing switch.
+- Advanced editor: width, three background choices (solid/semi/transparent body), color, opacity, sizes, logo, drag anchors and saved presets. Quick two-column preset picker stores optional text; does not change a bound project ID or pin location. Existing presets continue to load. Preview uses sample map, actual map rendered at save. The fourth poster/no-obstruction layout from the reference app is not implemented.
+- New Android photo from a pin uses the drawing pin's visible number on camera preview and saved JPEG. A before/after pair at pin 1 both display 1. UUID remains unique per photo. Ordinary free-camera count is separate from new pinned captures; optional local journal fields preserve labels/sequence. Numeric pin number is transmitted in the existing count field; unusual nonnumeric/zero-padded pin labels are rendered as text locally and are not added to the Drive schema. Existing saved images and old photo metadata are not rewritten.
+- After successful persistent staging of a pinned capture, reopen the selected project, drawing, page and selected pin, with the in-session zoom/pan transform. Preview image appears once background rendering finishes. If staging fails, remain on camera for retry. Ordinary capture stays on camera. Lifecycle interruptions, orientation changes and reopen need device tests; no promise of exact viewport after restart.
+- Generic mechanical shutter clip (0.17 s WAV, synthesized like the old Sitecam Web sound) preloaded with Android SoundPool, plays after capture result when enabled and phone ringer is normal. Settings > Tiếng chụp ảnh, default on. Some camera drivers add their own sound. Native system picker/Camera1 capture may behave differently.
+- Native saved badge text centered using glyph bounds; Flutter preview centers digits by baseline approximation. Actual font and device rendering need testing. Very long labels or extreme landscape scaling can truncate. Does not restamp old images.
+- Tests here: JVM PhotoIndex (including pinned-number independence, 4,000 concurrent transitions), 23,760 StampLayout anchor cases, 896 mask cases, Camera2 patch / 18 policy checks, Python/YAML/WAV and ZIP integrity. New Dart tests provided but Flutter SDK is not installed here. No full APK, Android SoundPool, device UI or live Drive tests performed.
+
+---
+
 # Sitecam Flutter V8.3 – Multi-user revision history
 
 See [setup/HUONG_DAN_V83.md](setup/HUONG_DAN_V83.md) for complete release instructions, limitations and tests. Flutter 8.3.0+23 adds publication metadata to the existing sync-1 envelope; use the full Web V8.3 repository to view history. No data migration or signing changes.
@@ -273,3 +291,26 @@ Mở Mặt bằng & ghim ảnh > Công cụ công trình > biểu tượng biể
 - Restore only to an empty local workspace and empty native stores (prefer a separate test/new device). Never uninstall or clear existing data just to restore. Validate ZIP, stage in private files, remove device-specific gallery URIs from journals and mark restored photos `local`. After successful staging, close, force-stop in Android Settings, then reopen. Startup moves only into empty destinations with an idempotent restore marker, commits workspace/preferences last, clears local sync ancestry and disables Drive auto-sync/sign-in flags. Sign in explicitly afterward, compare with existing Drive data before syncing; missing base may require manual conflict handling. Restored photos are available in Sitecam, not automatically copied to the system gallery. Startup checks the workspace digest seen by legacy SharedPreferences on both Dart and native sides before editing is allowed. A partial restore failure blocks startup and preserves staged data; no overwrite or automatic rollback. This is not a full power-loss guarantee.
 - Package, `workspace74`, Drive protocol and directory names unchanged. V8.0 camera, report and dashboard behavior retained; startup now waits for the restore check before starting photo recovery. Web V7.16 unchanged. Android only; no iOS/Web backup yet. Private file picker and storage API require actual Android testing.
 - Native tests: `kotlinc scripts/BackupArchive.kt test/native/BackupArchiveTest.kt -include-runtime -d /tmp/sitecam-backup-test.jar && java -jar /tmp/sitecam-backup-test.jar`. Passed ZIP round trip, hash mismatch, missing file, traversal, invalid/duplicate manifest, truncated ZIP, rejecting nonempty destination, interrupted restore and repeated restart. BackupFiles.kt compiled with mocked Android/JSON API; full Flutter Analyze, APK build and device backup/restore are NOT verified. See `setup/KIEM_THU_V81.md`.
+
+
+# SITECAM V8.3.2 – Phân loại lỗi, sửa đổi tên, giao diện mặt bằng
+
+## Flutter Android
+- Ghi chú ghim: An toàn (đỏ #D9262B), Chất lượng (xanh đậm #174A87), chưa phân loại (xám #64748B). Ghim cũ và ghim mới chưa được chọn loại vẫn là chưa phân loại, không suy đoán loại lỗi. Viền xanh lá thể hiện đã cải thiện, không đổi màu phân loại. Dữ liệu `issueType` đi cùng metadata ghim qua đồng bộ hiện tại, không đổi ID hoặc schema phiên bản.
+- Bộ lọc mặt bằng kết hợp tổ đội và loại lỗi. Báo cáo chi tiết thêm loại lỗi và màu mặt bằng; Dashboard và báo cáo tổng hợp vẫn đếm tất cả loại lỗi, chưa tách điểm an toàn/chất lượng, bộ lọc mặt bằng không tự lọc báo cáo.
+- Khu vực thi công là nội dung nhập thủ công, lưu trên thiết bị và dùng cho mọi ảnh, không bị thay bằng tên PDF/trang/ghim, không bị xóa khi thoát ghim hoặc đổi công trình. Khi nâng cấp, chỉ xóa nội dung khu vực cũ nếu khớp chính xác chuỗi tự sinh từ ghim hiện tại; nếu không khớp, sửa thủ công một lần. Không sửa ảnh đã chụp.
+- Hộp thoại đổi tên/thêm công trình và đổi tên bản vẽ sở hữu controller tới lúc dispose; không giải phóng controller ngay khi pop. Hộp thoại cài đặt dấu chờ hoàn tất reverse transition trước khi dispose. Camera và mặt bằng không co lại khi bàn phím trong dialog mở. Ghi chú có vùng cuộn, nút Hủy/Lưu cố định, không tự bật bàn phím.
+- Bố cục theo ảnh Sitecam cũ: nút thư mục mở/thu gọn, hàng link, đọc/mở thư mục, danh sách PDF/DXF, nhập một hoặc toàn bộ, chọn công trình, chọn bản vẽ, thanh icon, phân trang. Nút `...` mở Dashboard, Google Drive, in. Icon thư mục có đồng bộ riêng. Link đã liên kết không tự đổi sang thư mục khác qua ô nhanh; dùng quản lý Drive. Không tự tạo thư mục Drive từ icon đọc thư mục. Giữ chức năng PDF/DXF, pin capture, ảnh nhanh, báo cáo, backup.
+
+## Web
+- Cầu nối dữ liệu Flutter hiển thị cùng màu ghim và loại lỗi, lịch sử nhận biết thay đổi loại. Web vẫn sửa ghi chú/trạng thái nhưng chưa cho đổi loại lỗi. Web cũ ngoài màn hình dữ liệu Flutter không đổi.
+
+## Cập nhật an toàn
+1. Sao lưu công trình, không xóa dữ liệu ứng dụng. Giải nén gói Flutter vào repository Sitecameflutter, giữ nguyên .git, .github/workflows/build.yml, khóa ký và OAuth hiện có. Gói bao gồm workflow kiểm thử và mẫu build ký tại setup/build-signed.yml. Không tải Web vào Flutter.
+2. Summary: Update Sitecam Flutter V8.3.2. Commit, Push origin. Chạy Verify Sitecam V8.3.2 (manual) và workflow APK đang sử dụng. Không gỡ ứng dụng để cài debug khác khóa ký.
+3. Web: cập nhật gói Web vào repository Sitecam Web riêng nối Vercel, giữ biến môi trường và cấu hình tùy chỉnh. Không cần Web mới nếu chỉ kiểm thử Android.
+
+## Kiểm thử
+- Đã chạy Node: bridge, bridge_write, quality, history, category. Chromium offline với dữ liệu Drive mô phỏng: màu ghim chất lượng, báo cáo, bộ lọc, lịch sử, xem ảnh và không ghi Drive. Java: 18 điều kiện màn trập, patch idempotence. Kotlin/JVM: PhotoIndex, gồm 4000 cập nhật đồng thời và bộ đếm ghim. Python AST, YAML phiên bản.
+- Đã thêm widget test Flutter cho đổi tên lặp lại và lưu phân loại lỗi khi bàn phím mở; chưa chạy do môi trường không có Flutter/Dart SDK. Chưa compile APK hoặc Kotlin report/backup với Android SDK. Lỗi màn hình đỏ được xử lý theo nguyên nhân khả dĩ từ lifecycle, chưa có stack trace đầy đủ và chưa xác nhận trên máy thật.
+- Test trên công trình thử nghiệm: đổi tên 3 lần rồi đóng/mở; chạm dấu nhập Nhà xưởng, chọn hai PDF khác nhau và chụp từ ghim; xác nhận tên khu vực không đổi và số ảnh khớp ghim; chọn an toàn/chất lượng, mở bàn phím và lưu; đánh dấu cải thiện; thử lọc, đồng bộ 2 máy; thử nhập PDF/DXF từ Drive; xuất PDF.

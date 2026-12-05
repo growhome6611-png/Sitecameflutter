@@ -61,6 +61,9 @@ shutil.copy2(root / 'scripts/FastPhotos.kt', activity.parent / 'FastPhotos.kt')
 shutil.copy2(root / 'scripts/WorkspaceFiles.kt', activity.parent / 'WorkspaceFiles.kt')
 for name in ('DxfDrawing.kt', 'SitecamReports.kt', 'PhotoIndex.kt', 'RawStaging.kt', 'PdfDetailGeometry.kt', 'AssetFingerprint.kt', 'StampStyle.kt', 'StampLayout.kt', 'QualityDashboard.kt', 'BackupArchive.kt', 'BackupFiles.kt'):
     shutil.copy2(root / 'scripts' / name, activity.parent / name)
+raw = out / 'android/app/src/main/res/raw'
+raw.mkdir(parents=True, exist_ok=True)
+shutil.copy2(root / 'assets/sitecam_shutter831.wav', raw / 'sitecam_shutter831.wav')
 from patch_camera import prepare
 prepare(out, flutter)
 print(out)

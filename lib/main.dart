@@ -16,6 +16,7 @@ import 'workspace.dart';
 import 'stamp_style.dart';
 import 'stamp_layout.dart';
 import 'backup_screen.dart';
+import 'capture_number.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -67,7 +68,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   int count = 0;
   String project = '', location = '', supervisor = '', nativeReport = '', deepReport = '';
   List<Map<String, dynamic>> legacyCameras = [];
-  bool stamp = true;
+  bool stamp = true, shutterSound=true;
+  bool returnToPin=false;
+  int? returnPage;
+  List<double>? returnTransform;
   int stampMask=StampStyle.all, stampScale=100;
   String stampLang='vi';
   StampLayout stampLayout=StampLayout.defaults;
@@ -85,6 +89,22 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> autoSync()async{final store=workspace;if(!mounted||paused||workspaceVisible||busy||store==null||store.loadError!=null||jobSummary['recoveryDone']!=true||!store.drive.auto||store.drive.account==null||store.drive.busy||projectId.isEmpty||waiting>0||pendingEnqueue!=null||recentCapture)return;final candidates=store.projects.where((p)=>p['id']==projectId&&p['driveLink']!=null).toList();if(candidates.isEmpty)return;try{await store.drive.sync(candidates.first,store.save,shouldPause:()=>!mounted||paused||workspaceVisible||busy||waiting>0||pendingEnqueue!=null||recentCapture);}catch(e){store.drive.status='Đồng bộ: $e';}}
   LocalWorkspace? workspace;
   String projectId='', drawingId='', pinId='', photoKind='Ảnh hiện trường';
+  ({Map<String,dynamic> drawing,Map<String,dynamic> pin,String code})? get activeCapturePin {
+    if(pinId.isEmpty)return null;
+    for(final p in workspace?.projects??<Map<String,dynamic>>[]){
+      if(p['id']!=projectId)continue;
+      for(final d in maps(p['drawings'])){
+        if(d['id']!=drawingId)continue;
+        final pins=maps(d['pins']);
+        for(var i=0;i<pins.length;i++)if(pins[i]['id']==pinId){
+          final code='${pins[i]['code']??i+1}';
+          return (drawing:d,pin:pins[i],code:code);
+        }
+      }
+    }
+    return null;
+  }
+  String get visiblePhotoNumber=>CaptureNumber.next(count,pinCode:activeCapturePin?.code).label;
   Map<String,dynamic> jobSummary={};
   DateTime? lastCaptureAt;
   bool get recentCapture=>lastCaptureAt!=null&&DateTime.now().difference(lastCaptureAt!).inSeconds<5;
@@ -106,17 +126,18 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   int get waiting => (jobSummary['pending'] as num?)?.toInt()??0;
   int get failures => (jobSummary['errors'] as num?)?.toInt()??0;
   Map<String,dynamic> get latestJob => jobSummary['latest'] is Map ? Map<String,dynamic>.from(jobSummary['latest'] as Map) : {};
-  Future<void> showWorkspace() async {
-    if(!android||workspace==null||busy||workspaceVisible)return;
+  Future<void> showWorkspace({bool afterCapture=false}) async {
+    if(!android||workspace==null||busy||workspaceVisible||pendingPath!=null)return;
     if(workspace!.loadError!=null){await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Workspace recovery'),content:Text(workspace!.loadError!),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('OK'))]));return;}
     if(workspace!.drive.busy){setState(()=>status='Đang đồng bộ Drive, mở công trình sau khi hoàn tất.');return;}
     workspaceVisible=true;
     await release();
     if(!mounted)return;
-    final result=await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>WorkspaceScreen(store:workspace!,currentId:projectId,currentDrawingId:drawingId)));
+    final result=await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>WorkspaceScreen(store:workspace!,currentId:projectId,currentDrawingId:drawingId,returnPinId:afterCapture?pinId:null,returnPage:afterCapture?((activeCapturePin?.pin['page'] as num?)?.toInt()??returnPage):null,returnTransform:afterCapture?returnTransform:null)));
     workspaceVisible=false;
     if(!mounted)return;
-    if(result!=null){setState((){projectId='${result['projectId']??''}';project='${result['project']??''}';drawingId='${result['drawingId']??''}';pinId='${result['pinId']??''}';location='${result['location']??''}';photoKind='${result['kind']??'Ảnh hiện trường'}';});await prefs?.setString('project',project);await prefs?.setString('location',location);await saveCaptureContext();}
+    if(result!=null){returnToPin='${result['pinId']??''}'.isNotEmpty;returnPage=(result['page'] as num?)?.toInt();returnTransform=(result['transform'] as List?)?.map((v)=>(v as num).toDouble()).toList();setState((){projectId='${result['projectId']??''}';project='${result['project']??''}';drawingId='${result['drawingId']??''}';pinId='${result['pinId']??''}';photoKind='${result['kind']??'Ảnh hiện trường'}';});await prefs?.setString('project',project);await prefs?.setString('location',location);await saveCaptureContext();}
+    if(result==null&&afterCapture){returnToPin=false;returnPage=null;returnTransform=null;setState((){pinId='';photoKind='Ảnh hiện trường';});await saveCaptureContext();}
     if(result==null){for(final p in workspace!.projects){if(p['id']==projectId&&project!=p['name']){setState(()=>project='${p['name']}');await prefs?.setString('project',project);break;}}}
     if(!paused&&!busy&&controller==null)await reopen();
     unawaited(autoSync());
@@ -131,11 +152,11 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     workspaceVisible=true;await release();if(!mounted)return;
     final result=await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>DrivePanel(store:store,project:target)));
     workspaceVisible=false;if(!mounted)return;
-    if(result!=null){setState((){final id='${result['projectId']??''}';if(projectId!=id){drawingId='';pinId='';location='';photoKind='Ảnh hiện trường';}projectId=id;project='${result['project']??''}';});await prefs?.setString('project',project);await saveCaptureContext();}
+    if(result!=null){setState((){final id='${result['projectId']??''}';if(projectId!=id){returnToPin=false;returnPage=null;returnTransform=null;drawingId='';pinId='';photoKind='Ảnh hiện trường';}projectId=id;project='${result['project']??''}';});await prefs?.setString('project',project);await saveCaptureContext();}
     if(!paused&&!busy&&controller==null)await reopen();unawaited(autoSync());
   }
   Future<void> saveCaptureContext() async {await prefs?.setString('projectId',projectId);await prefs?.setString('drawingId',drawingId);await prefs?.setString('pinId',pinId);await prefs?.setString('photoKind',photoKind);await prefs?.setString('location',location);}
-  Future<void> clearPin()async{setState((){pinId='';drawingId='';location='';photoKind='Ảnh hiện trường';});await saveCaptureContext();}
+  Future<void> clearPin()async{returnToPin=false;returnPage=null;returnTransform=null;setState((){pinId='';drawingId='';photoKind='Ảnh hiện trường';});await saveCaptureContext();}
   Future<void> showQueue() async {if(!android||busy)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>const PhotoQueue()));await refreshJobs();}
   Future<void> identity() async {
     try{final data=await photosChannel.invokeMapMethod<String,dynamic>('identity');if(!mounted)return;final text='Package: ${data?['package']}\nSHA-1: ${(data?['sha1'] as List?)?.join('\n')??''}\nSHA-256: ${(data?['sha256'] as List?)?.join('\n')??''}';await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const UiText('Thông tin đăng ký Xiaomi'),content:SelectableText(text),actions:[TextButton(onPressed:()async{await Clipboard.setData(ClipboardData(text:text));if(ctx.mounted)Navigator.pop(ctx);},child:const UiText('Sao chép')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const UiText('Đóng'))]));}catch(e){if(mounted)setState(()=>status='$e');}
@@ -167,6 +188,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         location = prefs?.getString('location') ?? '';
         supervisor = prefs?.getString('supervisor76') ?? '';
         stamp = prefs?.getBool('stamp') ?? true;
+        shutterSound=prefs?.getBool('shutterSound831')??true;
         stampMask=StampStyle.safeMask(prefs?.getInt('stampMask715')??StampStyle.all);
         stampScale=StampStyle.safeScale(prefs?.getInt('stampScale715')??100);
         stampLang=StampStyle.safeLanguage(prefs?.getString('stampLang715')??'vi');
@@ -177,10 +199,12 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         count = prefs?.getInt('count') ?? 0;
         projectId=prefs?.getString('projectId')??'';
         drawingId=prefs?.getString('drawingId')??'';pinId=prefs?.getString('pinId')??'';photoKind=prefs?.getString('photoKind')??'Ảnh hiện trường';
-        if(android&&prefs!=null){workspace=LocalWorkspace(prefs!);workspace!.load();}
+        if(android&&prefs!=null){workspace=LocalWorkspace(prefs!);workspace!.load();returnToPin=pinId.isNotEmpty;
+          if(prefs!.getBool('manualArea832')!=true&&pinId.isNotEmpty){for(final p in workspace!.projects.where((p)=>p['id']==projectId)){for(final d in maps(p['drawings']).where((d)=>d['id']==drawingId)){final pins=maps(d['pins']);final i=pins.indexWhere((p)=>p['id']==pinId);if(i>=0){final pin=pins[i];final legacy="${d['name']} · Trang ${(pin['page'] as num).toInt()+1} · Ghim ${pin['code']??i+1}";if(location==legacy)location='';}}}}}
       });
     } catch (_) { /* settings are optional */ }
     if (mounted && android) {
+      try{await prefs?.setString('location',location);await prefs?.setBool('manualArea832',true);}catch(_){}
       if(stampLayout.logoId.isNotEmpty){
         try {final bytes=await photosChannel.invokeMethod<Uint8List>('readStampLogo',{'id':stampLayout.logoId});if(mounted)setState(()=>stampLogo=bytes);}
         catch (_) {if(mounted)setState(()=>status=tr('Không đọc được logo đã lưu'));}
@@ -381,15 +405,30 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     ]));
   }
 
-  Future<void> capture() => run(() async {
+  Future<void> capture() async {
+    bool accepted=false;
+    await run(() async {
     if (pendingPath != null) { status = 'Hãy lưu lại ảnh chưa lưu hoặc bỏ qua trước khi chụp tiếp.'; return; }
     if(android&&jobSummary['recoveryDone']!=true){status='Đang kiểm tra phục hồi ảnh. Thử lại sau.';return;}
     if(android&&waiting>=20){status='Hàng đợi đầy (20 ảnh). Mở ảnh để kiểm tra.';return;}
+    if(pinId.isNotEmpty&&workspace?.drive.busy==true){status='Đang đồng bộ. Chờ hoàn tất trước khi chụp từ ghim.';return;}
+    if(pinId.isNotEmpty&&activeCapturePin==null){status='Không tìm thấy ghim. Chọn lại vị trí trên mặt bằng.';return;}
     final taken=DateTime.now();lastCaptureAt=taken;
     final watch=Stopwatch()..start();
     final photo = await controller!.takePicture();
-    await processPhoto(photo,taken: taken,captureMs:watch.elapsedMilliseconds,ownedCapture:true);
-  });
+    final elapsed=watch.elapsedMilliseconds;
+    if(android&&shutterSound)unawaited(playShutter());
+    await processPhoto(photo,taken: taken,captureMs:elapsed,ownedCapture:true);
+    accepted=android&&pendingPath==null&&pendingEnqueue==null;
+    });
+    if(accepted&&returnToPin&&pinId.isNotEmpty&&mounted&&!paused)await showWorkspace(afterCapture:true);
+  }
+  Future<void> playShutter() async {try{await nativeChannel.invokeMethod<void>('playShutter831');}catch(_){}}
+  Future<void> retryPhoto() async {
+    final fromPin=returnToPin&&pinId.isNotEmpty&&pendingEnqueue!=null;
+    await run(android?enqueueAndroid:savePending);
+    if(fromPin&&pendingPath==null&&pendingEnqueue==null&&mounted&&!paused)await showWorkspace(afterCapture:true);
+  }
 
   String captureId(){
     final r=Random.secure();final hex=List.generate(16,(_)=>r.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
@@ -398,10 +437,12 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   Future<void> processPhoto(XFile photo,{DateTime? taken,int? captureMs,bool ownedCapture=false}) async {
     if(android){
-      final n=count+1;
+      final pin=activeCapturePin;
+      if(pinId.isNotEmpty&&pin==null){status='Không tìm thấy ghim. Chọn lại vị trí trên mặt bằng.';return;}
+      final number=CaptureNumber.next(count,pinCode:pin?.code);
       final mapInfo=<String,dynamic>{};
-      if(stamp&&drawingId.isNotEmpty&&pinId.isNotEmpty){for(final p in workspace?.projects??<Map<String,dynamic>>[]){if(p['id']!=projectId)continue;for(final d in maps(p['drawings'])){if(d['id']!=drawingId)continue;for(final pin in maps(d['pins'])){if(pin['id']!=pinId)continue;mapInfo.addAll({'mapPage':pin['page'],'mapPdf':d['pdf']==true,'mapDxf':d['dxf']==true,'mapX':pin['x'],'mapY':pin['y']});}}}}
-      pendingEnqueue={'requestId':captureId(),'path':photo.path,'project':project,'location':location,'supervisor':supervisor,'time':dateText(taken),'count':n,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp,'stampMask':stampMask,'stampScale':stampScale,'stampLang':stampLang,'stampLayout718':stampLayout.encode(),'quality':quality,'captureMs':captureMs,if(captureMs!=null)'capturePolicy':quality=='fast'&&fastShutter?'adaptive':'normal','ownedCapture':ownedCapture,...mapInfo};
+      if(stamp&&pin!=null){mapInfo.addAll({'mapPage':pin.pin['page'],'mapPdf':pin.drawing['pdf']==true,'mapDxf':pin.drawing['dxf']==true,'mapX':pin.pin['x'],'mapY':pin.pin['y']});}
+      pendingEnqueue={'requestId':captureId(),'path':photo.path,'project':project,'location':location,'supervisor':supervisor,'time':dateText(taken),'count':number.count,'stampNumber':number.label,'captureSequence':number.sequence,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp,'stampMask':stampMask,'stampScale':stampScale,'stampLang':stampLang,'stampLayout718':stampLayout.encode(),'quality':quality,'captureMs':captureMs,if(captureMs!=null)'capturePolicy':quality=='fast'&&fastShutter?'adaptive':'normal','ownedCapture':ownedCapture,...mapInfo};
       pendingPath=photo.path;
       await enqueueAndroid();return;
     }
@@ -424,7 +465,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     try{
       final id=await photosChannel.invokeMethod<String>('enqueue',data);
       if(id==null)throw StateError('Không ghi được ảnh gốc');
-      final n=data['count'] as int;if(n>count)count=n;pendingPath=null;pendingEnqueue=null;
+      final n=(data['captureSequence']??data['count']) as int;if(n>count)count=n;pendingPath=null;pendingEnqueue=null;
       // Count is already persisted in the native journal, so preferences need not block the next shot.
       unawaited(persistCount());
       lastCaptureAt=DateTime.now();status='';unawaited(refreshJobs());
@@ -454,7 +495,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     return '${m['samples']??0} ảnh · p50 ${m['captureP50']??"—"} / p90 ${m['captureP90']??"—"} ms';
   }
   String report() => [
-    'Sitecam Flutter 8.3.0',
+    'Sitecam Flutter 8.3.3',
     if(android) 'Phục hồi ảnh: ${jobSummary["recoveryDone"]==true?"hoàn tất":"đang kiểm tra"} · đã phục hồi ${jobSummary["recoveredCount"]??0} · thư mục thiếu nhật ký ${jobSummary["orphanCount"]??0} · nhật ký hỏng ${jobSummary["corruptCount"]??0}',
     if(workspace?.loadError!=null) 'Workspace: ${workspace!.loadError}',
     if(android) 'Màn trập thích ứng (chỉ Siêu nhanh): ${fastShutter?"Bật":"Tắt"} · chọn nhánh nhanh ${shutterStats["direct"]??0} / thường ${shutterStats["normal"]??0} · gần nhất ${shutterStats["last"]??"—"}',
@@ -524,12 +565,15 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       ])),
     ])));
     if (id == null || !mounted || paused || busy) return;
+    bool accepted=false;
     await run(() async {
+      if(pinId.isNotEmpty&&(activeCapturePin==null||workspace?.drive.busy==true)){status='Kiểm tra ghim hoặc chờ đồng bộ trước khi chụp.';return;}
       await release();
       if (paused || !mounted) return;
       final path = await nativeChannel.invokeMethod<String>('captureLegacy', {'id': id});
-      if (path != null && mounted) await processPhoto(XFile(path));
+      if (path != null && mounted){if(shutterSound)unawaited(playShutter());await processPhoto(XFile(path));accepted=pendingPath==null&&pendingEnqueue==null;}
     });
+    if(accepted&&returnToPin&&pinId.isNotEmpty&&mounted&&!paused){await showWorkspace(afterCapture:true);return;}
     if (mounted && !paused && !busy && controller == null) {
       final message = status;
       await reopen();
@@ -552,17 +596,20 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   // Release our camera first, so the external camera can acquire it.
   Future<void> externalPhoto(ImageSource source) async {
     if (busy || paused || !mounted) return;
+    bool accepted=false;
     await run(() async {
       if (pendingPath != null) {
         status = 'Hãy xử lý ảnh chưa lưu trước.';
         return;
       }
+      if(pinId.isNotEmpty&&(activeCapturePin==null||workspace?.drive.busy==true)){status='Kiểm tra ghim hoặc chờ đồng bộ trước khi chọn ảnh.';return;}
       status = '';
       await release();
       final photo = await picker.pickImage(source: source);
       if (!mounted) return;
-      if (photo != null) await processPhoto(photo);
+      if (photo != null){if(android&&source==ImageSource.camera&&shutterSound)unawaited(playShutter());await processPhoto(photo);accepted=android&&pendingPath==null&&pendingEnqueue==null;}
     });
+    if(accepted&&returnToPin&&pinId.isNotEmpty&&mounted&&!paused){await showWorkspace(afterCapture:true);return;}
     // If Android has not resumed us yet, the lifecycle observer reopens it.
     if (mounted && !paused && controller == null && !busy) {
       final message = status;
@@ -597,7 +644,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       return Center(child:SizedBox(width:pw,height:ph,child:ClipRect(child:Stack(fit:StackFit.expand,children:[
         FittedBox(fit:BoxFit.contain,child:SizedBox(width:sourceAspect*400,height:400,child:CameraPreview(c))),
         GestureDetector(behavior:HitTestBehavior.translucent,onTapUp:(d){final point=Offset((d.localPosition.dx/pw).clamp(0.0,1.0).toDouble(),(d.localPosition.dy/ph).clamp(0.0,1.0).toDouble());unawaited(focusAt(c,point));},onScaleStart:(_)=>startZoom=displayZoom,onScaleUpdate:(d){if(!ready||d.pointerCount<2)return;unawaited(changeZoom(startZoom*d.scale));}),
-        if(stamp&&android) stampOverlay(pw,ph,stampLayout,stampLogo,onOpen:busy?null:settings),
+        if(stamp&&android) stampOverlay(pw,ph,stampLayout,stampLogo,onOpen:busy?null:quickStampSettings),
         if(stamp&&!android) ...[
           Positioned(right:10,top:10,child:IgnorePointer(child:Container(padding:const EdgeInsets.symmetric(horizontal:14,vertical:5),decoration:BoxDecoration(color:const Color(0xffe0000a),borderRadius:BorderRadius.circular(8)),child:Text('${count+1}',style:const TextStyle(color:Colors.white,fontSize:28,fontWeight:FontWeight.w700))))),
           Positioned(left:0,right:0,bottom:4,child:GestureDetector(onTap:busy?null:settings,child:oldStamp(pw,StampLayout.defaults,null))),
@@ -654,18 +701,20 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     final p = TextEditingController(text: project), l = TextEditingController(text: location), u=TextEditingController(text:supervisor);
     bool enabled = stamp;
     String chosenQuality=quality;
-    bool adaptive=fastShutter;
+    bool adaptive=fastShutter, sound=shutterSound;
     int chosenMask=stampMask, chosenScale=stampScale;
     String chosenLang=stampLang;
-    final result = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+    TransitionRoute<dynamic>? settingsRoute;
+    final result = await showDialog<bool>(context: context, builder: (ctx) {settingsRoute=ModalRoute.of(ctx);return StatefulBuilder(builder: (ctx, update) => AlertDialog(
       title: const UiText('Cài đặt dấu ảnh'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: p, maxLength: 80, decoration: InputDecoration(labelText:tr('Tên công trình'))),
-        TextField(controller: l, maxLength: 80, decoration: InputDecoration(labelText:tr('Vị trí / khu vực'))),
+        TextField(controller: p, readOnly:projectId.isNotEmpty, maxLength: 80, decoration: InputDecoration(labelText:tr('Tên công trình'))),
+        TextField(controller: l, maxLength: 80, decoration: InputDecoration(labelText:tr('Khu vực thi công'))),
         TextField(controller: u,maxLength:80,decoration:InputDecoration(labelText:tr('Người giám sát'))),
         DropdownButtonFormField<String>(initialValue:chosenQuality,isExpanded:true,decoration:InputDecoration(labelText:tr('Chất lượng ảnh')),items:const [DropdownMenuItem(value:'fast',child:UiText('Siêu nhanh · 1280 × 960')),DropdownMenuItem(value:'standard',child:UiText('Tiêu chuẩn · 1920 × 1440')),DropdownMenuItem(value:'detail',child:UiText('Chi tiết · 3840 × 2880'))],onChanged:(v){if(v!=null)update(()=>chosenQuality=v);}),
         const UiText('Kích thước mục tiêu; ưu tiên 4:3, không cắt ảnh nguồn.',style:TextStyle(fontSize:12)),
         if(android)SwitchListTile(contentPadding:EdgeInsets.zero,title:const UiText('Màn trập thích ứng (thử nghiệm)'),subtitle:const UiText('Chỉ chế độ Siêu nhanh. Dùng kết quả nét và sáng mới nhất nếu ổn định; còn lại chụp thường.'),value:adaptive,onChanged:(v)=>update(()=>adaptive=v)),
+        if(android)SwitchListTile(contentPadding:EdgeInsets.zero,title:const UiText('Tiếng chụp ảnh'),value:sound,onChanged:(v)=>update(()=>sound=v)),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const UiText('Đóng dấu ảnh'), value: enabled, onChanged: (v) => update(() => enabled = v)),
         if(android&&enabled)...[
           DropdownButtonFormField<String>(initialValue:chosenLang,decoration:InputDecoration(labelText:tr('Ngôn ngữ dấu ảnh')),items:StampStyle.languages.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value))).toList(),onChanged:(v){if(v!=null)update(()=>chosenLang=v);}),
@@ -678,11 +727,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         const UiText('Thông tin nhập được lưu trên thiết bị này.', style: TextStyle(fontSize: 12)),
       ])),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const UiText('Hủy')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const UiText('Lưu'))],
-    )));
+    ));});
+    await settingsRoute?.completed;
     if (mounted && result == true) {
       final changeQuality=quality!=chosenQuality;
-      setState(()=>quality=chosenQuality);
-      setState(() { if(project!=p.text){projectId='';drawingId='';pinId='';photoKind='Ảnh hiện trường';} project = p.text; location = l.text; supervisor=u.text; stamp = enabled; if(android){stampMask=chosenMask;stampScale=chosenScale;stampLang=chosenLang;} });
+      setState((){quality=chosenQuality;shutterSound=sound;});
+      await prefs?.setBool('shutterSound831',sound);
+      setState(() { if(project!=p.text){returnToPin=false;returnPage=null;returnTransform=null;projectId='';drawingId='';pinId='';photoKind='Ảnh hiện trường';} project = p.text; location = l.text; supervisor=u.text; stamp = enabled; if(android){stampMask=chosenMask;stampScale=chosenScale;stampLang=chosenLang;} });
       try {
         await prefs?.setString('project', project);
         await saveCaptureContext();
@@ -738,20 +789,21 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if(mounted){setState((){});await refreshJobs();if(!paused&&!busy&&controller==null)await reopen();}
   }
   Future<void> menu(String choice) async {
-    switch(choice){case 'backup':await showBackup();break;case 'language':await chooseUiLanguage();break;case 'settings':await settings();break;case 'stampAdvanced':await advancedStampSettings();break;case 'scan':await scan();break;case 'diagnostics':await diagnostics();break;case 'native':await legacyMenu();break;case 'system':await externalPhoto(ImageSource.camera);break;case 'identity':await identity();break;}
+    switch(choice){case 'backup':await showBackup();break;case 'language':await chooseUiLanguage();break;case 'stampQuick':await quickStampSettings();break;case 'settings':await settings();break;case 'stampAdvanced':await advancedStampSettings();break;case 'stampPresets':await quickStampPresets();break;case 'scan':await scan();break;case 'diagnostics':await diagnostics();break;case 'native':await legacyMenu();break;case 'system':await externalPhoto(ImageSource.camera);break;case 'identity':await identity();break;}
   }
   Widget oldStamp(double width,StampLayout style,Uint8List? logoBytes,{int? maskOverride,int? scaleOverride,String? langOverride}) {
     final mask=maskOverride??(android?stampMask:StampStyle.all);
     final scale=(scaleOverride??(android?stampScale:100))/100;
-    final labels=StampStyle.labels(langOverride??(android?stampLang:'vi'));
+    final effectiveLang=langOverride??(android?stampLang:'vi');
+    final labels=StampStyle.labels(effectiveLang),extra=StampLayout.extraLabels(effectiveLang);
     final size=width/28*scale*style.textScale;
-    final headerW=width*.58, headerH=width*.09*scale*style.logoScale;
+    final headerW=width*.58*style.widthScale, headerH=width*.09*scale*style.logoScale;
     final pad=width*.018;
     bool has(int bit)=>StampStyle.has(mask,bit);
-    Widget line(String label,String value)=>SizedBox(height:size*1.34,child:Text('$label: $value',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:size,color:Colors.white,fontWeight:FontWeight.w700,shadows:const [Shadow(color:Colors.black,offset:Offset(1,1),blurRadius:2),Shadow(color:Colors.black,offset:Offset(-1,-1),blurRadius:2)])));
+    Widget line(String label,String value)=>SizedBox(height:size*1.34,child:Text('$label: $value',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:size,color:style.bodyOpacity>=.5?Colors.black:Colors.white,fontWeight:FontWeight.w700,shadows:style.bodyOpacity>=.5?const []:const [Shadow(color:Colors.black,offset:Offset(1,1),blurRadius:2),Shadow(color:Colors.black,offset:Offset(-1,-1),blurRadius:2)])));
     return Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-      if(has(StampStyle.logo)||has(StampStyle.project))Container(width:has(StampStyle.project)?headerW:headerH,height:headerH,decoration:BoxDecoration(gradient:LinearGradient(colors:[style.header,style.header.withValues(alpha:0)])),child:Row(children:[if(has(StampStyle.logo))Container(color:Colors.white,width:headerH,child:logoBytes!=null?Image.memory(logoBytes,fit:BoxFit.contain,gaplessPlayback:true):style.logoId.isEmpty?Image.asset('assets/dong_hui_logo.png',fit:BoxFit.contain):const Icon(Icons.broken_image_outlined)),if(has(StampStyle.project))... [SizedBox(width:pad),Expanded(child:Text(project.isEmpty?labels[0]:project,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:Colors.white,fontSize:size*1.15,fontWeight:FontWeight.w700)))]])),
-      if(has(StampStyle.location)||has(StampStyle.supervisor)||has(StampStyle.time))Padding(padding:EdgeInsets.fromLTRB(pad,pad,pad,0),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[if(has(StampStyle.location))line(labels[1],location),if(has(StampStyle.supervisor))line(labels[2],supervisor),if(has(StampStyle.time))line(labels[3],dateText())]))
+      if(has(StampStyle.logo)||has(StampStyle.project))Container(width:has(StampStyle.project)?headerW:headerH,height:headerH,decoration:BoxDecoration(gradient:LinearGradient(colors:[style.header,style.bodyOpacity>0?style.header:style.header.withValues(alpha:0)])),child:Row(children:[if(has(StampStyle.logo))Container(color:Colors.white,width:headerH,child:logoBytes!=null?Image.memory(logoBytes,fit:BoxFit.contain,gaplessPlayback:true):style.logoId.isEmpty?Image.asset('assets/dong_hui_logo.png',fit:BoxFit.contain):const Icon(Icons.broken_image_outlined)),if(has(StampStyle.project))... [SizedBox(width:pad),Expanded(child:Text(project.isEmpty?labels[0]:project,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:Colors.white,fontSize:size*1.15,fontWeight:FontWeight.w700)))]])),
+      if(has(StampStyle.location)||has(StampStyle.supervisor)||has(StampStyle.time)||style.extraLines>0)Container(width:style.bodyOpacity>0?headerW:null,color:Colors.white.withValues(alpha:style.bodyOpacity),padding:EdgeInsets.fromLTRB(pad,pad,pad,0),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[if(has(StampStyle.location))line(labels[1],location),if(style.showContent)line(extra[0],style.content),if(style.showResponsible)line(extra[1],style.responsible),if(has(StampStyle.supervisor))line(labels[2],supervisor),if(style.showRemark)line(extra[2],style.remark),if(has(StampStyle.time))line(labels[3],dateText())]))
     ]);
   }
 
@@ -761,12 +813,12 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     bool has(int bit)=>StampStyle.has(mask,bit);
     final p=w*.018, font=w/28*scale*style.textScale;
     final headerH=has(StampStyle.logo)||has(StampStyle.project)?w*.09*scale*style.logoScale:0.0;
-    final lines=[StampStyle.location,StampStyle.supervisor,StampStyle.time].where(has).length;
+    final lines=[StampStyle.location,StampStyle.supervisor,StampStyle.time].where(has).length+style.extraLines;
     final blockH=headerH+font*1.34*lines+p*2;
-    final x=w*.42*style.x;
+    final x=w*(1-.58*style.widthScale)*style.x;
     double anchor(double start,double end,double f)=>start+(end-start).clamp(0.0,double.infinity).toDouble()*f;
     final top=anchor(p,h-blockH,style.y);
-    final badge='${count+1}',badgeFont=w*.085*scale;
+    final badge=visiblePhotoNumber,badgeFont=w*.085*scale;
     final tp=TextPainter(text:TextSpan(text:badge,style:TextStyle(fontSize:badgeFont,fontWeight:FontWeight.w700)),textDirection:TextDirection.ltr)..layout();
     final bw=(tp.width+p*2).clamp(w*.13*scale,w-p*2).toDouble(),bh=w*.115*scale;tp.dispose();
     final bx=anchor(p,w-bw-p,style.badgeX),by=anchor(p,h-bh-p,style.badgeY);
@@ -775,29 +827,96 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     final my=style.mapManual?anchor(p,h-mh-p,style.mapY):(top-mh-p).clamp(p,h-mh).toDouble();
     double fraction(double v,double start,double end)=>end>start?((v-start)/(end-start)).clamp(0.0,1.0).toDouble():0;
     Widget interactive(String id,Widget child){if(onDrag!=null)return GestureDetector(behavior:HitTestBehavior.opaque,onPanUpdate:(d){
-      if(id=='main'){onDrag({'x':fraction(x+d.delta.dx,0,w*.42),'y':fraction(top+d.delta.dy,p,h-blockH)});}
+      if(id=='main'){onDrag({'x':fraction(x+d.delta.dx,0,w*(1-.58*style.widthScale)),'y':fraction(top+d.delta.dy,p,h-blockH)});}
       else if(id=='badge'){onDrag({'badgeX':fraction(bx+d.delta.dx,p,w-bw-p),'badgeY':fraction(by+d.delta.dy,p,h-bh-p)});}
       else{onDrag({'mapManual':true,'mapX':fraction(mx+d.delta.dx,p,w-mw-p),'mapY':fraction(my+d.delta.dy,p,h-mh-p)});}
-    },child:child);if(onOpen!=null&&id=='main')return GestureDetector(onTap:onOpen,child:child);return IgnorePointer(child:child);}
+    },child:child);if(onOpen!=null&&(id=='main'||id=='badge'))return GestureDetector(behavior:HitTestBehavior.opaque,onTap:onOpen,child:child);return IgnorePointer(child:child);}
     return Stack(fit:StackFit.expand,clipBehavior:Clip.hardEdge,children:[
-      if((mask&31)!=0)Positioned(left:x,top:top,right:0,child:interactive('main',oldStamp(w,style,logoBytes,maskOverride:mask,scaleOverride:scaleOverride,langOverride:langOverride))),
-      if(has(StampStyle.count))Positioned(left:bx,top:by,width:bw,height:bh,child:interactive('badge',Container(alignment:Alignment.center,decoration:BoxDecoration(color:const Color(0xffe0000a),borderRadius:BorderRadius.circular(w*.018)),child:Text(badge,style:TextStyle(color:Colors.white,fontSize:badgeFont,fontWeight:FontWeight.w700))))),
+      if((mask&31)!=0||style.extraLines>0)Positioned(left:x,top:top,right:0,child:interactive('main',oldStamp(w,style,logoBytes,maskOverride:mask,scaleOverride:scaleOverride,langOverride:langOverride))),
+      if(has(StampStyle.count))Positioned(left:bx,top:by,width:bw,height:bh,child:interactive('badge',Container(alignment:Alignment.center,decoration:BoxDecoration(color:const Color(0xffe0000a),borderRadius:BorderRadius.circular(w*.018)),child:CustomPaint(size:Size(bw,bh),painter:_CenteredBadge(badge,badgeFont))))),
       if(sampleMap&&has(StampStyle.map))Positioned(left:mx,top:my,width:mw,height:mh,child:interactive('map',Container(color:Colors.white,child:const CustomPaint(painter:_StampMapSample())))),
     ]);
+  }
+
+  Future<void> quickStampSettings() async {
+    if(!android||busy||!mounted||pendingPath!=null)return;
+    final p=TextEditingController(text:project),l=TextEditingController(text:location),u=TextEditingController(text:supervisor);
+    final c=TextEditingController(text:stampLayout.content),r=TextEditingController(text:stampLayout.responsible),n=TextEditingController(text:stampLayout.remark);
+    var mask=stampMask,lang=stampLang;
+    var contentOn=stampLayout.showContent,responsibleOn=stampLayout.showResponsible,remarkOn=stampLayout.showRemark;
+    TransitionRoute<dynamic>? stampRoute;
+    final action=await showModalBottomSheet<String>(context:context,isScrollControlled:true,useSafeArea:true,showDragHandle:true,builder:(ctx){stampRoute=ModalRoute.of(ctx);return StatefulBuilder(builder:(ctx,update){
+      Widget field(int bit,String title,TextEditingController? c,{Widget? trailing,bool locked=false})=>SwitchListTile(
+        controlAffinity:ListTileControlAffinity.leading,contentPadding:const EdgeInsets.symmetric(horizontal:16),value:StampStyle.has(mask,bit),
+        onChanged:(v)=>update(()=>mask=v?mask|bit:mask&~bit),title:UiText(title),
+        subtitle:c==null?null:TextField(controller:c,readOnly:locked,decoration:InputDecoration(isDense:true,border:InputBorder.none,hintText:tr(title)),maxLength:80,buildCounter:(_, {required currentLength,required isFocused,maxLength})=>null),
+        secondary:trailing);
+      Widget extraField(String title,TextEditingController controller,bool enabled,ValueChanged<bool> change)=>SwitchListTile(controlAffinity:ListTileControlAffinity.leading,contentPadding:const EdgeInsets.symmetric(horizontal:16),value:enabled,onChanged:change,title:UiText(title),subtitle:TextField(controller:controller,maxLength:80,decoration:const InputDecoration(isDense:true,border:InputBorder.none,counterText:'')));
+      return Padding(padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(ctx).bottom),child:SizedBox(height:(MediaQuery.sizeOf(ctx).height*.69-MediaQuery.viewInsetsOf(ctx).bottom*.55).clamp(180.0,MediaQuery.sizeOf(ctx).height*.69).toDouble(),child:Column(children:[
+        Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Row(children:[const Expanded(child:UiText('Cài đặt dấu ảnh',style:TextStyle(fontSize:22,fontWeight:FontWeight.w700))),IconButton(tooltip:tr('Mẫu dấu nâng cao'),onPressed:()=>Navigator.pop(ctx,'style'),icon:const Icon(Icons.tune)),IconButton(onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close))])),
+        const Divider(height:1),Expanded(child:ListView(children:[
+          field(StampStyle.logo,'Logo công ty',null,trailing:SizedBox(width:44,height:44,child:stampLogo!=null?Image.memory(stampLogo!,fit:BoxFit.contain):Image.asset('assets/dong_hui_logo.png',fit:BoxFit.contain))),
+          field(StampStyle.project,'Tên công trình',p,locked:projectId.isNotEmpty),
+          field(StampStyle.location,'Khu vực thi công',l),extraField('Nội dung thi công',c,contentOn,(v)=>update(()=>contentOn=v)),extraField('Người phụ trách thi công',r,responsibleOn,(v)=>update(()=>responsibleOn=v)),field(StampStyle.supervisor,'Người giám sát',u),extraField('Ghi chú',n,remarkOn,(v)=>update(()=>remarkOn=v)),
+          field(StampStyle.time,'Thời gian chụp',null,trailing:const Icon(Icons.schedule)),field(StampStyle.count,'Số thứ tự ảnh',null),field(StampStyle.map,'Mặt bằng định vị',null),
+          Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:DropdownButtonFormField<String>(initialValue:lang,decoration:InputDecoration(labelText:tr('Ngôn ngữ dấu ảnh')),items:StampStyle.languages.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value))).toList(),onChanged:(v){if(v!=null)update(()=>lang=v);}))
+        ])),SafeArea(top:false,child:Padding(padding:const EdgeInsets.all(12),child:Row(children:[OutlinedButton(onPressed:()=>Navigator.pop(ctx,'style'),child:const UiText('Mẫu dấu nâng cao')),const SizedBox(width:4),IconButton(tooltip:tr('Chọn mẫu dấu nhanh'),onPressed:()=>Navigator.pop(ctx,'presets'),icon:const Icon(Icons.dashboard_customize_outlined)),const SizedBox(width:4),Expanded(child:FilledButton(onPressed:()=>Navigator.pop(ctx,'done'),child:const UiText('Lưu')))])))
+      ])));
+    });});
+    await stampRoute?.completed;
+    if(action!=null&&mounted){
+      setState((){if(projectId.isEmpty)project=p.text.trim();location=l.text.trim();supervisor=u.text.trim();stampMask=mask;stampLang=lang;stampLayout=stampLayout.change({'content':c.text,'responsible':r.text,'remark':n.text,'showContent':contentOn,'showResponsible':responsibleOn,'showRemark':remarkOn});});
+      try{await prefs?.setString('project',project);await saveCaptureContext();await prefs?.setString('supervisor76',supervisor);await prefs?.setInt('stampMask715',mask);await prefs?.setString('stampLang715',lang);await prefs?.setString(stampLayoutKey,stampLayout.encode());}catch(_){if(mounted)setState(()=>status=tr('Không lưu được cài đặt vào máy'));}
+    }
+    p.dispose();l.dispose();u.dispose();c.dispose();r.dispose();n.dispose();
+    if(action=='style'&&mounted)await advancedStampSettings();
+    if(action=='presets'&&mounted)await quickStampPresets();
+  }
+
+  List<Map<String,dynamic>> loadStampPresets(){
+    try{final list=jsonDecode(prefs?.getString(stampPresetsKey)??'[]');if(list is List)return list.whereType<Map>().map((e)=>Map<String,dynamic>.from(e)).where((e)=>e['name'] is String&&e['layout'] is String).take(10).toList();}catch(_){}
+    return [];
+  }
+  Future<void> quickStampPresets() async {
+    if(!android||busy||!mounted||pendingPath!=null)return;
+    final presets=loadStampPresets();
+    final chosen=await showModalBottomSheet<int>(context:context,isScrollControlled:true,useSafeArea:true,showDragHandle:true,builder:(ctx)=>SizedBox(height:MediaQuery.sizeOf(ctx).height*.55,child:Column(children:[
+      Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Row(children:[const Expanded(child:UiText('Chọn mẫu dấu nhanh',style:TextStyle(fontSize:21,fontWeight:FontWeight.w700))),IconButton(onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close))])),
+      Expanded(child:GridView.count(crossAxisCount:2,childAspectRatio:1.45,crossAxisSpacing:8,mainAxisSpacing:8,padding:const EdgeInsets.all(12),children:[
+        for(var i=0;i<presets.length;i++)Builder(builder:(ctx){final index=i;final preset=presets[index],style=StampLayout.decode(preset['layout'] as String);final current=style.encode()==stampLayout.encode()&&(preset['mask'] as num?)?.toInt()==stampMask&&(preset['scale'] as num?)?.toInt()==stampScale&&preset['lang']==stampLang;
+          return Card(clipBehavior:Clip.antiAlias,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10),side:BorderSide(color:current?const Color(0xff087db5):Colors.transparent,width:2)),child:InkWell(onTap:()=>Navigator.pop(ctx,index),child:Column(children:[
+            Container(width:double.infinity,padding:const EdgeInsets.all(8),color:StampLayout.colors[style.color],child:Text('${preset['name']}',maxLines:1,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.w700))),
+            Expanded(child:Padding(padding:const EdgeInsets.all(6),child:Align(alignment:Alignment.centerLeft,child:Text([if('${preset['locationText']??''}'.isNotEmpty)'${preset['locationText']}',if('${preset['supervisorText']??''}'.isNotEmpty)'${preset['supervisorText']}',if(style.showContent)style.content].join('\n'),maxLines:3,overflow:TextOverflow.ellipsis)))),
+            if(current)const Icon(Icons.check_circle,color:Color(0xff087db5),size:18),
+          ])));}),
+        Card(color:const Color(0xffe9f4fb),child:InkWell(onTap:()=>Navigator.pop(ctx,-1),child:const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.add_circle_outline,color:Color(0xff087db5),size:30),UiText('Lưu thành mẫu')]))))
+      ])),const Padding(padding:EdgeInsets.all(10),child:UiText('Chạm để đổi mẫu dấu. Công trình và ghim đang chọn được giữ nguyên.',textAlign:TextAlign.center,style:TextStyle(fontSize:12)))
+    ])));
+    if(chosen==null||!mounted)return;
+    if(chosen<0){await advancedStampSettings();return;}
+    if(chosen>=presets.length)return;
+    try{final preset=presets[chosen],style=StampLayout.decode(preset['layout'] as String);
+      final logo=style.logoId.isEmpty?null:await photosChannel.invokeMethod<Uint8List>('readStampLogo',{'id':style.logoId});if(!mounted)return;
+      setState((){stampLayout=style;stampLogo=logo;stampMask=StampStyle.safeMask((preset['mask'] as num?)?.toInt()??StampStyle.all);stampScale=StampStyle.safeScale((preset['scale'] as num?)?.toInt()??100);stampLang=StampStyle.safeLanguage(preset['lang']?.toString()??'vi');
+        if(projectId.isEmpty&&preset['projectText'] is String)project=preset['projectText'] as String;
+        if(preset['locationText'] is String)location=preset['locationText'] as String;
+        if(preset['supervisorText'] is String)supervisor=preset['supervisorText'] as String;
+      });
+      await prefs?.setString('project',project);await saveCaptureContext();await prefs?.setString('supervisor76',supervisor);await prefs?.setString(stampLayoutKey,style.encode());await prefs?.setInt('stampMask715',stampMask);await prefs?.setInt('stampScale715',stampScale);await prefs?.setString('stampLang715',stampLang);
+    }catch(e){if(mounted)setState(()=>status='${tr('Không lưu được cài đặt vào máy')}: $e');}
   }
 
   Future<void> advancedStampSettings() async {
     if(!android||busy||!mounted)return;
     var draft=stampLayout,bytes=stampLogo;
     var mask=stampMask,scale=stampScale,lang=stampLang;
-    List<Map<String,dynamic>> presets=[];
-    try{final list=jsonDecode(prefs?.getString(stampPresetsKey)??'[]');if(list is List)presets=list.whereType<Map>().map((e)=>Map<String,dynamic>.from(e)).where((e)=>e['name'] is String&&e['layout'] is String).take(10).toList();}catch(_){}
+    final presets=loadStampPresets();
     var working=false,landscapePreview=false;String message='';
     Future<Uint8List?> loadLogo(StampLayout value)async=>value.logoId.isEmpty?null:await photosChannel.invokeMethod<Uint8List>('readStampLogo',{'id':value.logoId});
     final ok=await showDialog<bool>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,update){
       void set(Map<String,dynamic> values)=>update(()=>draft=draft.change(values));
       Widget range(String label,String key,double value,double min,double max)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${tr(label)}: ${(value*100).round()}%'),Slider(min:min,max:max,value:value,onChanged:working?null:(v)=>set({key:v}))]);
-      return AlertDialog(title:const UiText('Mẫu dấu nâng cao'),content:SizedBox(width:440,child:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+      return AlertDialog(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:24),title:const UiText('Mẫu dấu nâng cao'),content:SizedBox(width:460,child:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
         const UiText('Kéo dấu, số ảnh hoặc mặt bằng để đổi vị trí. Mặt bằng chỉ là mẫu.',style:TextStyle(fontSize:12)),
         SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const UiText('Xem trước ảnh ngang'),value:landscapePreview,onChanged:working?null:(v)=>update(()=>landscapePreview=v)),
         AspectRatio(aspectRatio:landscapePreview?4/3:3/4,child:LayoutBuilder(builder:(context,b){final w=b.maxWidth,h=b.maxHeight;return ColoredBox(color:const Color(0xff556878),child:stampOverlay(w,h,draft,bytes,maskOverride:mask,scaleOverride:scale,langOverride:lang,sampleMap:true,onDrag:working?null:set));})),
@@ -805,6 +924,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           OutlinedButton.icon(onPressed:working?null:()async{update(()=>working=true);try{final result=await photosChannel.invokeMapMethod<String,dynamic>('pickStampLogo');if(!ctx.mounted)return;if(result!=null){final id=result['id'],data=result['bytes'];if(id is! String||data is! Uint8List)throw StateError('Invalid logo');update((){draft=draft.change({'logoId':id});bytes=data;message='';});}}catch(e){if(ctx.mounted)update(()=>message='$e');}finally{if(ctx.mounted)update(()=>working=false);}},icon:const Icon(Icons.image_outlined),label:const UiText('Chọn logo riêng')),
           TextButton(onPressed:working?null:()=>update((){draft=draft.change({'logoId':''});bytes=null;}),child:const UiText('Logo mặc định')),
         ]),
+        const UiText('Kiểu nền dấu'),Wrap(spacing:6,children:[for(final item in [('Đậm',1.0,1.0),('Bán trong suốt',.6,.55),('Trong suốt',.85,0.0)]) ChoiceChip(label:UiText(item.$1),selected:(draft.bodyOpacity-item.$3).abs()<.01,onSelected:working?null:(_)=>set({'opacity':item.$2,'bodyOpacity':item.$3}))]),
+        range('Chiều rộng dấu','widthScale',draft.widthScale,.75,1.35),
         range('Kích thước logo','logoScale',draft.logoScale,.6,1.5),range('Kích thước chữ','textScale',draft.textScale,.75,1.3),range('Kích thước mặt bằng','mapScale',draft.mapScale,.5,1.4),range('Độ đậm nền dấu','opacity',draft.opacity,0,1),
         const UiText('Màu nền dấu'),Wrap(spacing:8,children:[for(var i=0;i<StampLayout.colors.length;i++)ChoiceChip(label:Container(width:25,height:20,color:StampLayout.colors[i]),selected:draft.color==i,onSelected:working?null:(_)=>set({'color':i}))]),
         TextButton(onPressed:working?null:()=>set({'x':0,'y':1,'badgeX':1,'badgeY':0,'mapManual':false,'mapX':0,'mapY':0}),child:const UiText('Đặt lại vị trí')),
@@ -816,8 +937,15 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           for(final field in StampStyle.fields.entries)CheckboxListTile(dense:true,contentPadding:EdgeInsets.zero,title:UiText(field.value),value:StampStyle.has(mask,field.key),onChanged:working?null:(v)=>update(()=>mask=v==true?mask|field.key:mask&~field.key)),
         ]),
         const Divider(),const UiText('Mẫu dấu đã lưu'),
-        for(var i=0;i<presets.length;i++)ListTile(dense:true,contentPadding:EdgeInsets.zero,title:Text('${presets[i]['name']}'),onTap:working?null:()async{update(()=>working=true);try{final preset=presets[i];final next=StampLayout.decode(preset['layout'] as String);final logo=await loadLogo(next);if(ctx.mounted)update((){draft=next;bytes=logo;mask=StampStyle.safeMask((preset['mask'] as num?)?.toInt()??StampStyle.all);scale=StampStyle.safeScale((preset['scale'] as num?)?.toInt()??100);lang=StampStyle.safeLanguage(preset['lang']?.toString()??'vi');message='';});}catch(e){if(ctx.mounted)update(()=>message='$e');}finally{if(ctx.mounted)update(()=>working=false);}},trailing:IconButton(onPressed:working?null:()=>update(()=>presets.removeAt(i)),icon:const Icon(Icons.delete_outline),tooltip:tr('Xóa'))),
-        OutlinedButton.icon(onPressed:working||presets.length>=10?null:()async{final name=await showDialog<String>(context:ctx,builder:(_)=>const _StampPresetName());if(name==null||!ctx.mounted)return;update((){final item={'name':name,'layout':draft.encode(),'mask':mask,'scale':scale,'lang':lang};final i=presets.indexWhere((e)=>e['name']==name);if(i>=0)presets[i]=item;else presets.add(item);});},icon:const Icon(Icons.add),label:const UiText('Lưu thành mẫu')),
+        LayoutBuilder(builder:(context,box){final tileWidth=(box.maxWidth-8)/2;
+          return Wrap(spacing:8,runSpacing:8,children:[
+            for(final preset in presets)SizedBox(width:tileWidth,child:Card(clipBehavior:Clip.antiAlias,margin:EdgeInsets.zero,child:InkWell(onTap:working?null:()async{
+              update(()=>working=true);try{final next=StampLayout.decode(preset['layout'] as String);final logo=await loadLogo(next);if(ctx.mounted)update((){draft=next;bytes=logo;mask=StampStyle.safeMask((preset['mask'] as num?)?.toInt()??StampStyle.all);scale=StampStyle.safeScale((preset['scale'] as num?)?.toInt()??100);lang=StampStyle.safeLanguage(preset['lang']?.toString()??'vi');message='';});}catch(e){if(ctx.mounted)update(()=>message='$e');}finally{if(ctx.mounted)update(()=>working=false);}},child:Column(mainAxisSize:MainAxisSize.min,children:[
+              Container(width:double.infinity,color:StampLayout.colors[StampLayout.decode(preset['layout'] as String).color],padding:const EdgeInsets.all(10),child:Text('${preset['name']}',maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.w700))),
+              Row(children:[Expanded(child:Padding(padding:const EdgeInsets.all(6),child:Text('${StampStyle.languages[StampStyle.safeLanguage(preset['lang']?.toString()??'vi')]}',maxLines:1,overflow:TextOverflow.ellipsis))),IconButton(onPressed:working?null:()=>update(()=>presets.remove(preset)),icon:const Icon(Icons.delete_outline,size:19),tooltip:tr('Xóa'))])
+            ])))),
+            SizedBox(width:tileWidth,child:OutlinedButton.icon(onPressed:working||presets.length>=10?null:()async{final name=await showDialog<String>(context:ctx,builder:(_)=>const _StampPresetName());if(name==null||!ctx.mounted)return;update((){final item={'name':name,'layout':draft.encode(),'mask':mask,'scale':scale,'lang':lang,'projectText':project,'locationText':location,'supervisorText':supervisor};final i=presets.indexWhere((e)=>e['name']==name);if(i>=0)presets[i]=item;else presets.add(item);});},icon:const Icon(Icons.add),label:const UiText('Lưu thành mẫu')))
+          ]);}),
         if(working)const LinearProgressIndicator(),if(message.isNotEmpty)Text(message,style:const TextStyle(color:Colors.red)),
       ]))),actions:[TextButton(onPressed:working?null:()=>Navigator.pop(ctx,false),child:const UiText('Hủy')),FilledButton(onPressed:working?null:()=>Navigator.pop(ctx,true),child:const UiText('Lưu'))]);
     }));
@@ -831,6 +959,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    resizeToAvoidBottomInset:false,
     backgroundColor:Colors.black,
     body:SafeArea(child:Column(children:[
       SizedBox(height:48,child:Row(children:[
@@ -839,7 +968,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         if(((jobSummary['orphanCount'] as num?)??0)>0||((jobSummary['corruptCount'] as num?)??0)>0)TextButton(onPressed:busy?null:diagnostics,child:const Text('Kiểm tra dữ liệu phục hồi / Recovery check',style:TextStyle(color:Colors.orangeAccent,fontSize:12))),
         if(failures>0||waiting>0)TextButton(onPressed:busy?null:showQueue,child:Text(failures>0?'${tr('Ảnh lỗi trong hàng đợi')}: $failures':'${tr('Ảnh chờ')}: $waiting',style:TextStyle(color:failures>0?Colors.redAccent:Colors.white70,fontSize:12))),
         PopupMenuButton<String>(tooltip:tr('Công cụ'),enabled:!busy,onSelected:menu,itemBuilder:(ctx)=>[
-          if(android)const PopupMenuItem(value:'backup',child:UiText('Sao lưu & dung lượng')),const PopupMenuItem(value:'language',child:UiText('Ngôn ngữ giao diện')),const PopupMenuItem(value:'settings',child:UiText('Cài đặt dấu ảnh')),if(android)const PopupMenuItem(value:'stampAdvanced',child:UiText('Mẫu dấu nâng cao')),const PopupMenuItem(value:'diagnostics',child:UiText('Chẩn đoán camera')),const PopupMenuItem(value:'scan',child:UiText('Quét lại camera')),
+          if(android)const PopupMenuItem(value:'backup',child:UiText('Sao lưu & dung lượng')),const PopupMenuItem(value:'language',child:UiText('Ngôn ngữ giao diện')),const PopupMenuItem(value:'settings',child:UiText('Cài đặt dấu ảnh')),if(android)const PopupMenuItem(value:'stampQuick',child:UiText('Thông số hiển thị dấu')),if(android)const PopupMenuItem(value:'stampAdvanced',child:UiText('Mẫu dấu nâng cao')),if(android)const PopupMenuItem(value:'stampPresets',child:UiText('Chọn mẫu dấu nhanh')),const PopupMenuItem(value:'diagnostics',child:UiText('Chẩn đoán camera')),const PopupMenuItem(value:'scan',child:UiText('Quét lại camera')),
           if(android)const PopupMenuItem(value:'native',child:Text('Camera1 Native')),if(android)const PopupMenuItem(value:'system',child:UiText('Camera máy')),if(android)const PopupMenuItem(value:'identity',child:UiText('Thông tin đăng ký Xiaomi')),
         ],icon:const Icon(Icons.settings_outlined,color:Colors.white70,size:21)),
       ])),
@@ -853,7 +982,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       ])));})),
       ColoredBox(color:Colors.white,child:Column(mainAxisSize:MainAxisSize.min,children:[
         if(status.isNotEmpty)Padding(padding:const EdgeInsets.fromLTRB(12,2,12,0),child:UiText(status,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11))),
-        if(pendingPath!=null)Wrap(children:[TextButton(onPressed:busy?null:()=>run(android?enqueueAndroid:savePending),child:const UiText('Lưu lại')),TextButton(onPressed:busy?null:()async{final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const UiText('Bỏ qua ảnh chưa lưu?'),content:const UiText('Nếu ảnh đã được ghi vào nhật ký, Sitecam vẫn giữ và có thể phục hồi ảnh. Thao tác này chỉ bỏ yêu cầu lưu lại trên màn hình.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const UiText('Hủy')),TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const UiText('Bỏ qua'))]));if(yes==true&&mounted)setState((){pendingPath=null;pendingBytes=null;pendingName=null;pendingEnqueue=null;status='';});},child:const UiText('Bỏ qua'))]),
+        if(pendingPath!=null)Wrap(children:[TextButton(onPressed:busy?null:retryPhoto,child:const UiText('Lưu lại')),TextButton(onPressed:busy?null:()async{final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const UiText('Bỏ qua ảnh chưa lưu?'),content:const UiText('Nếu ảnh đã được ghi vào nhật ký, Sitecam vẫn giữ và có thể phục hồi ảnh. Thao tác này chỉ bỏ yêu cầu lưu lại trên màn hình.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const UiText('Hủy')),TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const UiText('Bỏ qua'))]));if(yes==true&&mounted)setState((){pendingPath=null;pendingBytes=null;pendingName=null;pendingEnqueue=null;status='';});},child:const UiText('Bỏ qua'))]),
         if(controller?.value.isInitialized==true)zoomBar(),
         Padding(padding:const EdgeInsets.fromLTRB(14,8,14,4),child:Row(children:[
           Expanded(child:IconButton(tooltip:tr('Mặt bằng & ghim'),onPressed:android&&!busy?showWorkspace:null,icon:Image.asset('assets/old_plan.png',width:36,height:36))),
@@ -883,4 +1012,16 @@ class _StampMapSample extends CustomPainter{
   const _StampMapSample();
   @override void paint(Canvas canvas,Size s){final p=Paint()..color=Colors.black54..strokeWidth=.6;for(var i=1;i<5;i++){canvas.drawLine(Offset(s.width*i/5,2),Offset(s.width*i/5,s.height-2),p);canvas.drawLine(Offset(2,s.height*i/5),Offset(s.width-2,s.height*i/5),p);}canvas.drawCircle(Offset(s.width*.5,s.height*.5),s.shortestSide*.07,Paint()..color=Colors.red);}
   @override bool shouldRepaint(covariant CustomPainter oldDelegate)=>false;
+}
+
+class _CenteredBadge extends CustomPainter {
+  const _CenteredBadge(this.value,this.fontSize);
+  final String value; final double fontSize;
+  @override void paint(Canvas canvas,Size size){
+    final p=TextPainter(text:TextSpan(text:value,style:TextStyle(color:Colors.white,fontSize:fontSize,fontWeight:FontWeight.w700,height:1)),textDirection:TextDirection.ltr)..layout();
+    final baseline=p.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+    // Digits sit on the alphabetic baseline and have no descenders.
+    p.paint(canvas,Offset((size.width-p.width)/2,size.height/2+fontSize*.355-baseline));p.dispose();
+  }
+  @override bool shouldRepaint(covariant _CenteredBadge oldDelegate)=>oldDelegate.value!=value||oldDelegate.fontSize!=fontSize;
 }

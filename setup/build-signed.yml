@@ -1,13 +1,20 @@
-name: Build Sitecam signed release
+name: Build Sitecam fixed-signature release
 on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: sitecam-signed-release
+  cancel-in-progress: false
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -16,29 +23,42 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Prepare signing key and compile
+      - name: Test certificate verification
+        run: python3 test/native/test_verify_signing.py
+      - name: Check key and build release
         env:
           SITECAM_KEYSTORE_BASE64: ${{ secrets.SITECAM_KEYSTORE_BASE64 }}
           SITECAM_STORE_PASSWORD: ${{ secrets.SITECAM_STORE_PASSWORD }}
           SITECAM_KEY_ALIAS: ${{ secrets.SITECAM_KEY_ALIAS }}
           SITECAM_KEY_PASSWORD: ${{ secrets.SITECAM_KEY_PASSWORD }}
+          SITECAM_EXPECTED_SHA256: ${{ vars.SITECAM_EXPECTED_SHA256 }}
         run: |
           set -eu
           umask 077
-          test -n "$SITECAM_KEYSTORE_BASE64"
-          test -n "$SITECAM_STORE_PASSWORD"
-          test -n "$SITECAM_KEY_ALIAS"
-          test -n "$SITECAM_KEY_PASSWORD"
-          export SITECAM_KEYSTORE_PATH="$RUNNER_TEMP/sitecam-release.p12"
+          : "${SITECAM_KEYSTORE_BASE64:?Missing keystore secret}"
+          : "${SITECAM_STORE_PASSWORD:?Missing store password secret}"
+          : "${SITECAM_KEY_ALIAS:?Missing key alias secret}"
+          : "${SITECAM_KEY_PASSWORD:?Missing key password secret}"
+          : "${SITECAM_EXPECTED_SHA256:?Missing expected certificate variable}"
+          export SITECAM_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/sitecam-key.XXXXXXXX")"
           trap 'rm -f "$SITECAM_KEYSTORE_PATH"' EXIT
           printf '%s' "$SITECAM_KEYSTORE_BASE64" | base64 --decode > "$SITECAM_KEYSTORE_PATH"
+          unset SITECAM_KEYSTORE_BASE64
+          python3 scripts/verify_signing.py key "$SITECAM_KEYSTORE_PATH"
           python3 scripts/bootstrap.py
           cd .build/sitecam_flutter
-          flutter pub get
-          flutter analyze --no-fatal-infos lib
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib test
+          flutter test
           flutter build apk --release
+      - name: Verify actual release APK before upload
+        env:
+          SITECAM_EXPECTED_SHA256: ${{ vars.SITECAM_EXPECTED_SHA256 }}
+        run: |
+          python3 scripts/verify_signing.py apk .build/sitecam_flutter/build/app/outputs/flutter-apk/app-release.apk --report signing-report.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: sitecam-android-signed
-          path: .build/sitecam_flutter/build/app/outputs/flutter-apk/app-release.apk
+          name: sitecam-android-fixed-signature
+          path: |
+            .build/sitecam_flutter/build/app/outputs/flutter-apk/app-release.apk
+            signing-report.txt
           if-no-files-found: error
