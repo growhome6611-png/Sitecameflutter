@@ -1,3 +1,9 @@
+# Sitecam Flutter V8.3 – Multi-user revision history
+
+See [setup/HUONG_DAN_V83.md](setup/HUONG_DAN_V83.md) for complete release instructions, limitations and tests. Flutter 8.3.0+23 adds publication metadata to the existing sync-1 envelope; use the full Web V8.3 repository to view history. No data migration or signing changes.
+
+---
+
 # Sitecam Flutter V7.18 - Advanced watermark templates (Android trial)
 
 ## What changed

@@ -94,7 +94,7 @@ class DriveSync {
   }
   Future<void> _push(Map<String,dynamic> p,String sub,String unit,Map<String,dynamic> c,List<String> parents,RemoteFiles remote)async{
     _validate(c,unit);final assets=_map(c['assets']);for(final entry in assets.entries){final a=_map(entry.value);final name='SCF_blob_${a['sha']}';if(remote.named(name).isNotEmpty){await _blob(p,remote,a);continue;}final b=await _asset(entry.key,unit);if(_sha(b)!=a['sha']||b.length!=a['size'])throw StateError('Dữ liệu thay đổi trong khi đồng bộ');final file=await _upload(p,sub,name,b,'application/octet-stream');remote.add(file);remote.verified.add("${file['id']}|${a['sha']}|${a['size']}");}
-    final bytes=_json({'format':_format,'parents':parents..sort(),'content':c});if(bytes.length>4*1024*1024)throw StateError('Manifest vượt 4 MB');final hash=_sha(bytes);final name='SCF_rev_${unit}_$hash.json';
+    final bytes=_json({'format':_format,'parents':parents..sort(),'content':c,'audit':{'source':'flutter','publishedAt':DateTime.now().toUtc().toIso8601String()}});if(bytes.length>4*1024*1024)throw StateError('Manifest vượt 4 MB');final hash=_sha(bytes);final name='SCF_rev_${unit}_$hash.json';
     if(remote.named(name).isEmpty){remote.add(await _upload(p,sub,name,bytes,'application/json'));_revisionCache.put(hash,bytes.length,_map(jsonDecode(utf8.decode(bytes))));}else{await _revision(p,remote.named(name).first,unit);}
   }
   Future<void> _pull(Map<String,dynamic> p,String unit,Map<String,dynamic> c,RemoteFiles remote,Future<void> Function() save)async{

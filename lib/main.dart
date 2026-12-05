@@ -454,7 +454,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     return '${m['samples']??0} ảnh · p50 ${m['captureP50']??"—"} / p90 ${m['captureP90']??"—"} ms';
   }
   String report() => [
-    'Sitecam Flutter 8.1.0',
+    'Sitecam Flutter 8.3.0',
     if(android) 'Phục hồi ảnh: ${jobSummary["recoveryDone"]==true?"hoàn tất":"đang kiểm tra"} · đã phục hồi ${jobSummary["recoveredCount"]??0} · thư mục thiếu nhật ký ${jobSummary["orphanCount"]??0} · nhật ký hỏng ${jobSummary["corruptCount"]??0}',
     if(workspace?.loadError!=null) 'Workspace: ${workspace!.loadError}',
     if(android) 'Màn trập thích ứng (chỉ Siêu nhanh): ${fastShutter?"Bật":"Tắt"} · chọn nhánh nhanh ${shutterStats["direct"]??0} / thường ${shutterStats["normal"]??0} · gần nhất ${shutterStats["last"]??"—"}',
