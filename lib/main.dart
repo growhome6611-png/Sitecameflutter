@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'workspace.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +48,38 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Uint8List? pendingBytes;
   String? pendingName;
   Timer? statusTimer;
+  Timer? queueTimer;
+  LocalWorkspace? workspace;
+  String projectId='', drawingId='', pinId='', photoKind='Ảnh hiện trường';
+  List<Map<String,dynamic>> jobs=[];
+  bool readingJobs=false;
+  bool workspaceVisible=false;
+  double startZoom=1;
+  Future<void> refreshJobs() async {
+    if(!android||readingJobs||!mounted)return;
+    readingJobs=true;
+    try{final rows=await photoJobs();if(mounted)setState(()=>jobs=rows);}catch(_){}finally{readingJobs=false;}
+  }
+  int get waiting => jobs.where((j)=>j['state']=='pending').length;
+  int get failures => jobs.where((j)=>j['state']=='error').length;
+  Future<void> showWorkspace() async {
+    if(!android||workspace==null||busy||workspaceVisible)return;
+    workspaceVisible=true;
+    await release();
+    if(!mounted)return;
+    final result=await Navigator.push<Map<String,dynamic>>(context,MaterialPageRoute(builder:(_)=>WorkspaceScreen(store:workspace!,currentId:projectId)));
+    workspaceVisible=false;
+    if(!mounted)return;
+    if(result!=null){setState((){projectId='${result['projectId']??''}';project='${result['project']??''}';drawingId='${result['drawingId']??''}';pinId='${result['pinId']??''}';location='${result['location']??''}';photoKind='${result['kind']??'Ảnh hiện trường'}';});await prefs?.setString('project',project);await prefs?.setString('location',location);await saveCaptureContext();}
+    if(!paused&&!busy&&controller==null)await reopen();
+  }
+  Future<void> saveCaptureContext() async {await prefs?.setString('projectId',projectId);await prefs?.setString('drawingId',drawingId);await prefs?.setString('pinId',pinId);await prefs?.setString('photoKind',photoKind);await prefs?.setString('location',location);}
+  Future<void> clearPin()async{setState((){pinId='';drawingId='';location='';photoKind='Ảnh hiện trường';});await saveCaptureContext();}
+  Future<void> showQueue() async {if(!android||busy)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>const PhotoQueue()));await refreshJobs();}
+  Future<void> identity() async {
+    try{final data=await photosChannel.invokeMapMethod<String,dynamic>('identity');if(!mounted)return;final text='Package: ${data?['package']}\nSHA-256: ${(data?['sha256'] as List?)?.join('\n')??''}';await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Thông tin đăng ký Xiaomi'),content:SelectableText(text),actions:[TextButton(onPressed:()async{await Clipboard.setData(ClipboardData(text:text));if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Sao chép')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))]));}catch(e){if(mounted)setState(()=>status='$e');}
+  }
+
   SharedPreferences? prefs;
   final picker = ImagePicker();
   bool get android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -54,7 +87,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   final Map<String, String> tested = {};
 
-  bool get ready => !busy && !paused && (controller?.value.isInitialized ?? false);
+  bool get ready => !busy && !workspaceVisible && !paused && (controller?.value.isInitialized ?? false);
   bool get mobile => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
@@ -73,9 +106,15 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         location = prefs?.getString('location') ?? '';
         stamp = prefs?.getBool('stamp') ?? true;
         count = prefs?.getInt('count') ?? 0;
+        projectId=prefs?.getString('projectId')??'';
+        drawingId=prefs?.getString('drawingId')??'';pinId=prefs?.getString('pinId')??'';photoKind=prefs?.getString('photoKind')??'Ảnh hiện trường';
+        if(android&&prefs!=null){workspace=LocalWorkspace(prefs!);workspace!.load();}
       });
     } catch (_) { /* settings are optional */ }
     if (mounted && android) {
+      await refreshJobs();
+      if(mounted&&jobs.isNotEmpty){for(final j in jobs){final n=j['count'];if(n is int&&n>count)count=n;}}
+      queueTimer=Timer.periodic(const Duration(seconds:2),(_)=>refreshJobs());
       await run(() async {
         final lost = await picker.retrieveLostData();
         if (!mounted || lost.isEmpty) return;
@@ -95,6 +134,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     paused = true;
     statusTimer?.cancel();
+    queueTimer?.cancel();
     controller?.dispose();
     controller = null;
     super.dispose();
@@ -108,7 +148,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     } else if (state == AppLifecycleState.resumed) {
       final wasPaused = paused;
       paused = false;
-      if (wasPaused && !busy && controller == null) reopen();
+      if (wasPaused && !busy && !workspaceVisible && controller == null) reopen();
     }
   }
 
@@ -217,11 +257,20 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   Future<void> capture() => run(() async {
     if (pendingPath != null) { status = 'Hãy lưu lại ảnh chưa lưu hoặc bỏ qua trước khi chụp tiếp.'; return; }
+    if(android&&waiting>=20){status='Hàng đợi đầy (20 ảnh). Mở ảnh để kiểm tra.';return;}
+    final taken=DateTime.now();
     final photo = await controller!.takePicture();
-    await processPhoto(photo);
+    await processPhoto(photo,taken: taken);
   });
 
-  Future<void> processPhoto(XFile photo) async {
+  Future<void> processPhoto(XFile photo,{DateTime? taken}) async {
+    if(android){
+      final n=count+1;
+      final id=await photosChannel.invokeMethod<String>('enqueue',{'path':photo.path,'project':project,'location':location,'time':dateText(taken),'count':n,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp});
+      if(id==null)throw StateError('Không ghi được ảnh gốc');
+      count=n;try{await prefs?.setInt('count',count);}catch(_){}
+      status='';unawaited(refreshJobs());return;
+    }
     if (mobile) pendingPath = photo.path;
     final raw = await photo.readAsBytes();
     lastPhoto = raw;
@@ -252,7 +301,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   String report() => [
-    'Sitecam Flutter 7.3.0',
+    'Sitecam Flutter 7.4.0',
     if (android) 'Camera máy: có thể thử qua ứng dụng camera hệ thống; không bảo đảm 0.5×/0.6×.',
     'Backend: ${android ? 'Camera2' : 'camera mặc định'}',
     'Platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}',
@@ -325,10 +374,11 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   Future<void> galleryMenu() async {
     final action = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Xem ảnh vừa chụp'), enabled: lastPhoto != null, onTap: lastPhoto == null ? null : () => Navigator.pop(ctx, 'view')),
+      if(android) ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Ảnh đã chụp / hàng đợi'), onTap:()=>Navigator.pop(ctx,'queue')) else ListTile(leading: const Icon(Icons.image_outlined), title: const Text('Xem ảnh vừa chụp'), enabled: lastPhoto != null, onTap: lastPhoto == null ? null : () => Navigator.pop(ctx, 'view')),
       ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Chọn ảnh từ máy'), onTap: () => Navigator.pop(ctx, 'pick')),
     ])));
     if (!mounted) return;
+    if(action=='queue') await showQueue();
     if (action == 'view') viewPhoto();
     if (action == 'pick') await externalPhoto(ImageSource.gallery);
   }
@@ -373,11 +423,22 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if (c == null || !c.value.isInitialized) {
       return Center(child: busy ? const CircularProgressIndicator() : const Text('Bấm quét camera để bắt đầu', textAlign: TextAlign.center));
     }
-    return Center(child: CameraPreview(c));
+    return LayoutBuilder(builder:(context,b){
+      final landscape=MediaQuery.orientationOf(context)==Orientation.landscape;
+      final aspect=landscape?4/3:3/4;
+      final w=b.maxWidth, h=b.maxHeight;
+      final pw=w/h>aspect?h*aspect:w, ph=pw/aspect;
+      final sourceAspect=landscape?c.value.aspectRatio:1/c.value.aspectRatio;
+      return Center(child:SizedBox(width:pw,height:ph,child:ClipRect(child:Stack(fit:StackFit.expand,children:[
+        FittedBox(fit:BoxFit.cover,child:SizedBox(width:sourceAspect*400,height:400,child:CameraPreview(c))),
+        GestureDetector(behavior:HitTestBehavior.translucent,onTapDown:(d)async{if(!ready)return;try{final point=Offset((d.localPosition.dx/pw).clamp(0.0,1.0).toDouble(),(d.localPosition.dy/ph).clamp(0.0,1.0).toDouble());await c.setFocusPoint(point);await c.setExposurePoint(point);}catch(_){}},onScaleStart:(_)=>startZoom=zoom,onScaleUpdate:(d){if(!ready||d.pointerCount<2)return;final target=(startZoom*d.scale).clamp(minZoom,maxZoom).toDouble();setState(()=>zoom=target);},onScaleEnd:(_){if(ready)unawaited(changeZoom(zoom));}),
+        if(stamp)Positioned(left:9,right:9,bottom:9,child:IgnorePointer(child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[Image.asset('assets/dong_hui_logo.png',width:pw*.16),const SizedBox(width:5),Expanded(child:DecoratedBox(decoration:BoxDecoration(color:Colors.black54,borderRadius:BorderRadius.circular(4)),child:Padding(padding:const EdgeInsets.all(6),child:Text([if(project.isNotEmpty)project,if(location.isNotEmpty)location,'${dateText()} · #${count+1}'].join('\n'),maxLines:4,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white,fontSize:11)))))]))),
+      ]))));
+    });
   }
 
-  String dateText() {
-    final n = DateTime.now();
+  String dateText([DateTime? taken]) {
+    final n = taken ?? DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
     return '${two(n.day)}/${two(n.month)}/${n.year} ${two(n.hour)}:${two(n.minute)}:${two(n.second)}';
   }
@@ -433,9 +494,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu'))],
     )));
     if (mounted && result == true) {
-      setState(() { project = p.text; location = l.text; stamp = enabled; });
+      setState(() { if(project!=p.text){projectId='';drawingId='';pinId='';photoKind='Ảnh hiện trường';} project = p.text; location = l.text; stamp = enabled; });
       try {
         await prefs?.setString('project', project);
+        await saveCaptureContext();
         await prefs?.setString('location', location);
         await prefs?.setBool('stamp', stamp);
       } catch (_) { if (mounted) setState(() => status = 'Không lưu được cài đặt vào máy'); }
@@ -456,36 +518,39 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if (options.isNotEmpty) await choose(options.first);
   }
 
+  Future<void> menu(String choice) async {
+    switch(choice){case 'settings':await settings();break;case 'scan':await scan();break;case 'diagnostics':await diagnostics();break;case 'native':await legacyMenu();break;case 'system':await externalPhoto(ImageSource.camera);break;case 'identity':await identity();break;}
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(titleSpacing: 12, title: Row(children: [Image.asset('assets/sitecam.png', width: 30, height: 30), const SizedBox(width: 9), const Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('SITECAM', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)), Text('7.3 · Native', style: TextStyle(fontSize: 11, color: Colors.grey))]))]), actions: [IconButton(tooltip: 'Ống kính', onPressed: diagnostics, icon: const Icon(Icons.info_outline)), IconButton(tooltip: 'Quét lại', onPressed: busy ? null : scan, icon: const Icon(Icons.refresh)), IconButton(tooltip: 'Cài đặt', onPressed: busy ? null : settings, icon: const Icon(Icons.settings_outlined))]),
-    body: SafeArea(top: false, child: Column(children: [
-      Expanded(child: ColoredBox(color: Colors.black, child: Stack(fit: StackFit.expand, children: [
-        Theme(data: ThemeData.dark(), child: preview()),
-        if (stamp && controller != null) Positioned(left: 10, right: 10, bottom: 12, child: IgnorePointer(child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [Image.asset('assets/dong_hui_logo.png', width: 48), const Spacer(), Flexible(flex: 4, child: DecoratedBox(decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(4)), child: Padding(padding: const EdgeInsets.all(7), child: Text([if (project.isNotEmpty) project, if (location.isNotEmpty) location, 'Ngày giờ · #${count + 1}'].join('\n'), maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 11)))))]))),
-        if (busy && controller != null) const Align(alignment: Alignment.topCenter, child: LinearProgressIndicator()),
+    appBar: AppBar(titleSpacing:8,toolbarHeight:50,title:Row(children:[Image.asset('assets/sitecam.png',width:28,height:28),const SizedBox(width:8),const Expanded(child:Text('SITECAM',style:TextStyle(fontWeight:FontWeight.w800,fontSize:17)))]),actions:[
+      IconButton(tooltip:'Đèn flash',onPressed:ready?flash:null,icon:Icon(torch?Icons.flash_on:Icons.flash_off)),
+      IconButton(tooltip:'Đổi camera',onPressed:busy?null:flip,icon:const Icon(Icons.flip_camera_ios_outlined)),
+      PopupMenuButton<String>(tooltip:'Công cụ',onSelected:busy?null:menu,itemBuilder:(ctx)=>[
+        const PopupMenuItem(value:'settings',child:Text('Cài đặt dấu ảnh')),const PopupMenuItem(value:'diagnostics',child:Text('Chẩn đoán camera')),const PopupMenuItem(value:'scan',child:Text('Quét lại camera')),
+        if(android)const PopupMenuItem(value:'native',child:Text('Camera1 Native')),if(android)const PopupMenuItem(value:'system',child:Text('Camera máy')),if(android)const PopupMenuItem(value:'identity',child:Text('Thông tin đăng ký Xiaomi')),
+      ],icon:const Icon(Icons.settings_outlined)),
+    ]),
+    body:SafeArea(top:false,child:Column(children:[
+      if(android)SizedBox(height:36,child:Row(children:[const SizedBox(width:12),const Icon(Icons.business_outlined,size:18),const SizedBox(width:6),Expanded(child:Text(project.isEmpty?'Chọn công trình':project,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600))),IconButton(tooltip:'Công trình',onPressed:busy?null:showWorkspace,icon:const Icon(Icons.unfold_more,size:19)),if(pinId.isNotEmpty)IconButton(tooltip:'Thoát ghim',onPressed:busy?null:clearPin,icon:const Icon(Icons.location_off_outlined,size:19))])),
+      Expanded(child:ColoredBox(color:Colors.black,child:Stack(fit:StackFit.expand,children:[
+        Theme(data:ThemeData.dark(),child:preview()),
+        if(ready)Positioned(right:8,bottom:56,child:Column(children:[
+          for(final c in cameras.where((c)=>c.lensDirection==CameraLensDirection.back&&c.name!=selected?.name))Padding(padding:const EdgeInsets.only(bottom:4),child:FilledButton.tonal(onPressed:()=>choose(c),style:FilledButton.styleFrom(minimumSize:const Size(42,36),padding:const EdgeInsets.symmetric(horizontal:8)),child:Text(shortLabel(c),style:const TextStyle(fontSize:11)))),
+          for(final v in [if(minZoom<.99)minZoom,if(minZoom<=1&&maxZoom>=1)1.0,if(maxZoom>=2&&minZoom<=2)2.0]) Padding(padding:const EdgeInsets.only(bottom:4),child:InkWell(onTap:()=>changeZoom(v),child:Container(width:38,height:38,alignment:Alignment.center,decoration:BoxDecoration(shape:BoxShape.circle,color:Colors.black54,border:Border.all(color:(zoom-v).abs()<.05?Colors.white:Colors.transparent,width:2)),child:Text('${v.toStringAsFixed(v==1||v==2?0:1)}×',style:const TextStyle(color:Colors.white,fontSize:12))))),
+        ])),
+        if(ready)Positioned(top:8,right:10,child:Text('${zoom.toStringAsFixed(1)}×',style:const TextStyle(color:Colors.white,backgroundColor:Colors.black54))),
       ]))),
-      ConstrainedBox(constraints: const BoxConstraints(minHeight: 22), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3), child: Text(status, style: const TextStyle(fontSize: 12), maxLines: 3, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center))),
-      if (cameras.isNotEmpty) SizedBox(height: 43, child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-        for (final c in cameras.where((c) => c.lensDirection != CameraLensDirection.front)) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(showCheckmark: false, label: Text(shortLabel(c)), labelStyle: TextStyle(color: c.name == selected?.name ? Colors.white : const Color(0xff394a59), fontSize: 12), selectedColor: const Color(0xff202124), backgroundColor: const Color(0xfff4f7fa), selected: c.name == selected?.name, onSelected: busy ? null : (_) => choose(c))),
-        if (minZoom < .99) TextButton(onPressed: ready ? () => changeZoom(minZoom) : null, child: Text('${minZoom.toStringAsFixed(2)}×')),
-        if (minZoom <= 1 && maxZoom >= 1) TextButton(onPressed: ready ? () => changeZoom(1) : null, child: const Text('1×')),
-        if (maxZoom >= 2 && minZoom <= 2) TextButton(onPressed: ready ? () => changeZoom(2) : null, child: const Text('2×')),
+      if(android)SizedBox(height:26,child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[Text(failures>0?'$failures ảnh lỗi · kiểm tra':waiting>0?'$waiting ảnh đang xử lý':'',style:TextStyle(fontSize:11,color:failures>0?Colors.red:Colors.grey)),if(waiting>0||failures>0)InkWell(onTap:showQueue,child:const Padding(padding:EdgeInsets.symmetric(horizontal:8),child:Icon(Icons.photo_library_outlined,size:16)))])),
+      if(status.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:10,vertical:2),child:Text(status,maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:11))),
+      if(pendingPath!=null&&!android)Wrap(children:[TextButton(onPressed:busy?null:()=>run(savePending),child:const Text('Lưu lại')),TextButton(onPressed:busy?null:()=>setState((){pendingPath=null;pendingBytes=null;pendingName=null;}),child:const Text('Bỏ qua'))]),
+      Padding(padding:const EdgeInsets.symmetric(horizontal:20,vertical:4),child:Row(mainAxisAlignment:MainAxisAlignment.spaceAround,children:[
+        IconButton(tooltip:'Mặt bằng & ghim',onPressed:android&&!busy?showWorkspace:null,icon:const Icon(Icons.map_outlined,size:32)),
+        Semantics(button:true,label:'Chụp ảnh',child:InkWell(customBorder:const CircleBorder(),onTap:ready&&pendingPath==null?capture:(!busy&&controller==null?scan:null),child:Container(width:80,height:80,decoration:BoxDecoration(shape:BoxShape.circle,color:Colors.white,border:Border.all(color:ready?const Color(0xff242424):Colors.grey,width:7))))),
+        IconButton(tooltip:'Ảnh / thư viện',onPressed:busy?null:galleryMenu,icon:const Icon(Icons.photo_library_outlined,size:30)),
       ])),
-      if (android) Wrap(alignment: WrapAlignment.center, spacing: 4, children: [
-        TextButton.icon(onPressed: busy || paused || pendingPath != null ? null : legacyMenu, icon: const Icon(Icons.camera_outlined, size: 17), label: const Text('Camera1 Native', style: TextStyle(fontSize: 12)), style: TextButton.styleFrom(visualDensity: VisualDensity.compact)),
-        TextButton.icon(onPressed: busy || paused || pendingPath != null ? null : () => externalPhoto(ImageSource.camera), icon: const Icon(Icons.camera_alt_outlined, size: 17), label: const Text('Camera máy', style: TextStyle(fontSize: 12)), style: TextButton.styleFrom(visualDensity: VisualDensity.compact)),
-      ]),
-      if (maxZoom > minZoom) SizedBox(height: 36, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [Expanded(child: Slider(min: minZoom, max: maxZoom, value: zoom.clamp(minZoom, maxZoom).toDouble(), onChanged: ready ? (v) { setState(() => zoom = v); } : null, onChangeEnd: ready ? changeZoom : null)), Text('${zoom.toStringAsFixed(2)}×', style: const TextStyle(fontSize: 12))]))),
-      if (pendingPath != null) Wrap(children: [TextButton(onPressed: busy ? null : () => run(savePending), child: const Text('Lưu lại')), TextButton(onPressed: busy ? null : () => setState(() { pendingPath = null; pendingBytes = null; pendingName = null; status = 'Đã bỏ yêu cầu lưu ảnh'; }), child: const Text('Bỏ qua'))]),
-      Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 8), child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        IconButton(tooltip: 'Ảnh trên máy', onPressed: busy ? null : galleryMenu, icon: const Icon(Icons.photo_library_outlined), iconSize: 29),
-        IconButton(tooltip: 'Đèn pin', onPressed: ready ? flash : null, icon: Icon(torch ? Icons.flashlight_on : Icons.flashlight_off), iconSize: 25),
-        Semantics(button: true, label: 'Chụp ảnh', child: InkWell(customBorder: const CircleBorder(), onTap: ready && pendingPath == null ? capture : null, child: Container(width: 74, height: 74, decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: ready && pendingPath == null ? const Color(0xff242424) : Colors.grey, width: 6))))),
-        IconButton(tooltip: 'Dấu ảnh', onPressed: busy ? null : settings, icon: Icon(Icons.text_fields, color: stamp ? const Color(0xff146bb0) : Colors.grey), iconSize: 25),
-        IconButton(tooltip: 'Đổi camera', onPressed: busy ? null : flip, icon: const Icon(Icons.flip_camera_ios_outlined), iconSize: 29),
-      ])),
-      const Padding(padding: EdgeInsets.only(bottom: 8), child: Text('CHỤP ẢNH', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xff253746)))),
+      SizedBox(height:41,child:Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[TextButton(onPressed:busy?null:()=>externalPhoto(ImageSource.gallery),child:const Text('Chọn ảnh',style:TextStyle(fontSize:12,color:Colors.grey))),TextButton(onPressed:ready?capture:null,child:const Text('CHỤP ẢNH',style:TextStyle(fontSize:12,fontWeight:FontWeight.bold,color:Colors.black))),TextButton(onPressed:busy?null:settings,child:const Text('Dấu ảnh',style:TextStyle(fontSize:12,color:Colors.grey)))])),
+      Container(width:5,height:5,decoration:const BoxDecoration(shape:BoxShape.circle,color:Colors.black)),const SizedBox(height:5),
     ])),
   );
 }

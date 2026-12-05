@@ -22,9 +22,17 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var captureResult: MethodChannel.Result? = null
     private val requestLegacy = 731
+    private val requestDrawing = 732
+    private var drawingResult: MethodChannel.Result? = null
+    private val workspace by lazy { WorkspaceFiles(applicationContext) }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestDrawing) {
+            val pending = drawingResult; drawingResult = null
+            val uri = data?.data
+            if (pending != null) { if(resultCode == Activity.RESULT_OK && uri != null) workspace.importUri(uri,pending) else pending.success(null) }
+        }
         if (requestCode == requestLegacy) {
             val pending = captureResult
             captureResult = null
@@ -99,6 +107,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val fastPhotos = FastPhotos.get(applicationContext)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/fast_photos").setMethodCallHandler(fastPhotos::handle)
+        fastPhotos.resume()
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/workspace").setMethodCallHandler { call, result ->
+            if(call.method == "pick") {
+                if(drawingResult != null){result.error("BUSY","File picker active",null);return@setMethodCallHandler}
+                drawingResult=result
+                try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/pdf","image/*"))},requestDrawing)}catch(e:Exception){drawingResult=null;result.error("PICK",e.message,null)}
+            }else workspace.handle(call,result)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/camera_diagnostics")
             .setMethodCallHandler { call, result ->
                 if (call.method == "deepScan") {

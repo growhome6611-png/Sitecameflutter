@@ -1,6 +1,6 @@
 """Generate platform scaffolding without overwriting source files. Run from any directory."""
 from pathlib import Path
-import shutil, subprocess, plistlib, re, sys
+import shutil, subprocess, plistlib, re, sys, os
 root = Path(__file__).resolve().parents[1]
 out = root / '.build' / 'sitecam_flutter'
 out.parent.mkdir(exist_ok=True)
@@ -28,7 +28,23 @@ if 'android:name=".LegacyCameraActivity"' not in s:
 manifest.write_text(s)
 gradle = out / 'android/app/build.gradle.kts'
 if gradle.exists():
-    s = gradle.read_text(); s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', s); gradle.write_text(s)
+    s = gradle.read_text(); s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 24', s)
+    if os.environ.get('SITECAM_KEYSTORE_PATH'):
+        if 'create("sitecamRelease")' not in s:
+            block = """android {
+    signingConfigs {
+        create("sitecamRelease") {
+            storeFile = file(System.getenv("SITECAM_KEYSTORE_PATH"))
+            storePassword = System.getenv("SITECAM_STORE_PASSWORD")
+            keyAlias = System.getenv("SITECAM_KEY_ALIAS")
+            keyPassword = System.getenv("SITECAM_KEY_PASSWORD")
+        }
+    }
+"""
+            if 'android {' not in s or 'signingConfig = signingConfigs.getByName("debug")' not in s:
+                raise RuntimeError('Flutter Gradle template changed; review signing config.')
+            s = s.replace('android {', block, 1).replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("sitecamRelease")', 1)
+    gradle.write_text(s)
 plist = out / 'ios/Runner/Info.plist'
 with plist.open('rb') as f: p = plistlib.load(f)
 p.update({'CFBundleDisplayName': 'Sitecam Flutter', 'NSCameraUsageDescription': 'Chup anh cong truong.', 'NSMicrophoneUsageDescription': 'Quyen micro cho camera (khong dung trong ban thu nghiem).', 'NSPhotoLibraryAddUsageDescription': 'Luu anh cong truong vao thu vien.', 'NSPhotoLibraryUsageDescription': 'Luu anh cong truong vao thu vien.'})
@@ -38,4 +54,6 @@ if not activity.exists():
     raise RuntimeError(f'Expected generated Kotlin activity: {activity}')
 shutil.copy2(root / 'scripts/MainActivity.kt', activity)
 shutil.copy2(root / 'scripts/LegacyCameraActivity.kt', activity.parent / 'LegacyCameraActivity.kt')
+shutil.copy2(root / 'scripts/FastPhotos.kt', activity.parent / 'FastPhotos.kt')
+shutil.copy2(root / 'scripts/WorkspaceFiles.kt', activity.parent / 'WorkspaceFiles.kt')
 print(out)

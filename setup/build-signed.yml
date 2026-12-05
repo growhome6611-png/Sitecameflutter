@@ -1,0 +1,44 @@
+name: Build Sitecam signed release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Prepare signing key and compile
+        env:
+          SITECAM_KEYSTORE_BASE64: ${{ secrets.SITECAM_KEYSTORE_BASE64 }}
+          SITECAM_STORE_PASSWORD: ${{ secrets.SITECAM_STORE_PASSWORD }}
+          SITECAM_KEY_ALIAS: ${{ secrets.SITECAM_KEY_ALIAS }}
+          SITECAM_KEY_PASSWORD: ${{ secrets.SITECAM_KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$SITECAM_KEYSTORE_BASE64"
+          test -n "$SITECAM_STORE_PASSWORD"
+          test -n "$SITECAM_KEY_ALIAS"
+          test -n "$SITECAM_KEY_PASSWORD"
+          export SITECAM_KEYSTORE_PATH="$RUNNER_TEMP/sitecam-release.p12"
+          trap 'rm -f "$SITECAM_KEYSTORE_PATH"' EXIT
+          printf '%s' "$SITECAM_KEYSTORE_BASE64" | base64 --decode > "$SITECAM_KEYSTORE_PATH"
+          python3 scripts/bootstrap.py
+          cd .build/sitecam_flutter
+          flutter pub get
+          flutter analyze --no-fatal-infos lib
+          flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sitecam-android-signed
+          path: .build/sitecam_flutter/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
