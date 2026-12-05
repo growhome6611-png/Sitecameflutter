@@ -23,8 +23,8 @@ internal class BackupFiles private constructor(private val context:Context) {
     private val pool=Executors.newSingleThreadExecutor()
     private val main=Handler(Looper.getMainLooper())
     private var started=false
-    private val settings=listOf("project","location","supervisor76","stamp","stampMask715","stampScale715","stampLang715","stampLayout718","stampPresets718","photoQuality77","adaptiveShutter711","count","uiLanguage717","report78Primary","report78Secondary","report78Sort","report78Quality","report78Company","report78Author","report78Stats")
-    private val stringKeys=settings.toSet()-setOf("stamp","stampMask715","stampScale715","adaptiveShutter711","count","report78Stats")
+    private val settings=listOf("project","location","manualArea832","supervisor76","stamp","stampMask715","stampScale715","stampLang715","stampLayout718","stampPresets718","photoQuality77","adaptiveShutter711","shutterSound831","count","uiLanguage717","report78Primary","report78Secondary","report78Sort","report78Quality","report78Company","report78Author","report78Stats")
+    private val stringKeys=settings.toSet()-setOf("manualArea832","stamp","stampMask715","stampScale715","adaptiveShutter711","shutterSound831","count","report78Stats")
     private fun rawWorkspace()=prefs.getString("flutter.workspace74",null)?:"[]"
     private fun workspaceSha()=java.security.MessageDigest.getInstance("SHA-256").digest(rawWorkspace().toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     private fun metadata():JSONObject {

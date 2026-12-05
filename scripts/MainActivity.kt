@@ -20,6 +20,18 @@ import io.flutter.plugin.common.MethodChannel
 
 @Suppress("DEPRECATION")
 class MainActivity : FlutterActivity() {
+    private var shutterPool: android.media.SoundPool? = null
+    private var shutterSample = 0
+    private var shutterLoaded = false
+    private fun prepareShutter() {
+        try {
+            val pool = android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+            shutterPool = pool
+            pool.setOnLoadCompleteListener { _, id, code -> if(id==shutterSample)shutterLoaded=code==0 }
+            shutterSample=pool.load(this,R.raw.sitecam_shutter831,1)
+        } catch(_:Exception) { shutterPool?.release();shutterPool=null }
+    }
+    override fun onDestroy(){shutterPool?.release();shutterPool=null;super.onDestroy()}
     private var captureResult: MethodChannel.Result? = null
     private val requestLegacy = 731
     private val requestDrawing = 732
@@ -124,6 +136,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if(shutterPool==null)prepareShutter()
         val fastPhotos = FastPhotos.get(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/fast_photos").setMethodCallHandler { call, result ->
             if(call.method=="pickStampLogo"){
@@ -154,6 +167,10 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/camera_diagnostics")
             .setMethodCallHandler { call, result ->
+                if(call.method=="playShutter831"){
+                    try{val audio=getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager;if(shutterLoaded&&audio.ringerMode==android.media.AudioManager.RINGER_MODE_NORMAL)shutterPool?.play(shutterSample,1f,1f,1,0,1f)}catch(_:Exception){}
+                    result.success(null);return@setMethodCallHandler
+                }
                 if (call.method == "setFastShutter" || call.method == "fastShutterStats") {
                     try {
                         // The policy lives in the private Camera2 plugin. Keep native fallback

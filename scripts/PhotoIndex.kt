@@ -35,7 +35,7 @@ internal class PhotoIndex {
         membership(byPin,"pinId",id,old,copy)
         adjust(old, -1)
         adjust(copy, 1)
-        maxCount = maxOf(maxCount, (copy["count"] as? Number)?.toInt() ?: 0)
+        maxCount = maxOf(maxCount, ((copy["captureSequence"] ?: copy["count"]) as? Number)?.toInt() ?: 0)
         if (latest?.get("id") == id || latest == null || timestamp(copy) >= timestamp(latest)) latest = copy
         revision++
     }

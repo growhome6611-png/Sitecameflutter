@@ -1,0 +1,12 @@
+# Never commit signing keys or local signing properties.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+keystore.properties
+key.properties
+.env
+.env.*
+.build/
+__pycache__/

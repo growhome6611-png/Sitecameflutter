@@ -134,7 +134,7 @@ class FastPhotos private constructor(private val context: Context) {
         check(dir.mkdir()){ "Capture directory exists; original retained" }
         val owned=try{args["ownedCapture"]==true && source.canonicalFile.path.startsWith(context.cacheDir.canonicalFile.path+File.separator)}catch(_:Exception){false}
         val j=JSONObject()
-        for(k in listOf("project","location","supervisor","time","count","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY","quality","stampMask","stampScale","stampLang","stampLayout718")) j.put(k,args[k] ?: JSONObject.NULL)
+        for(k in listOf("project","location","supervisor","time","count","stampNumber","captureSequence","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY","quality","stampMask","stampScale","stampLang","stampLayout718")) j.put(k,args[k] ?: JSONObject.NULL)
         j.put("requestId",id);j.put("createdMs",System.currentTimeMillis());j.put("state","staging")
         j.put("captureMs",args["captureMs"] ?: JSONObject.NULL);j.put("capturePolicy",args["capturePolicy"] ?: JSONObject.NULL)
         j.put("stageSource",source.absolutePath);j.put("stageOwned",owned);j.put("stageLength",source.length())
@@ -187,33 +187,42 @@ class FastPhotos private constructor(private val context: Context) {
                 val layout=try{JSONObject(value("stampLayout718"))}catch(_:Exception){JSONObject()}
                 fun setting(k:String,d:Float,lo:Float=0f,hi:Float=1f)=StampLayout.number(layout.optDouble(k,d.toDouble()),d,lo,hi)
                 val mainX=setting("x",0f);val mainY=setting("y",1f)
-                val dx=w*.42f*mainX
+                val widthScale=setting("widthScale",1f,.75f,1.35f)
+                val dx=w*(1f-.58f*widthScale)*mainX
                 val logoScale=setting("logoScale",1f,.6f,1.5f);val textScale=setting("textScale",1f,.75f,1.3f)
-                val bg=StampLayout.color(layout.optInt("color",0),setting("opacity",1f))
+                val bg=StampLayout.color(layout.optInt("color",0),setting("opacity",1f));val bodyOpacity=setting("bodyOpacity",0f)
                 val logoOn=has(StampStyle.LOGO);val projectOn=has(StampStyle.PROJECT)
-                val headerW=if(projectOn) w*.58f else w*.09f*scale*logoScale
+                val headerW=if(projectOn) w*.58f*widthScale else w*.09f*scale*logoScale
                 val headerH=if(logoOn||projectOn) w*.09f*scale*logoScale else 0f;val logoW=if(logoOn)headerH else 0f
                 val font=w/28f*scale*textScale;val lineH=font*1.34f
+                val extra=when(j.optString("stampLang","vi")){"zh"->listOf("施工内容","施工责任人","备注");"en"->listOf("Work description","Person in charge","Remarks");"ja"->listOf("施工内容","施工責任者","備考");"ko"->listOf("시공 내용","시공 책임자","비고");else->listOf("Nội dung thi công","Người phụ trách thi công","Ghi chú")}
+                fun extraLine(key:String,flag:String,i:Int):String?=if(layout.optBoolean(flag,false)) "${extra[i]}: ${layout.optString(key,"").replace(Regex("[\\r\\n]+")," ").take(160)}" else null
                 val lines=mutableListOf<String>()
                 if(has(StampStyle.LOCATION))lines.add("${labels[1]}: ${value("location")}")
+                extraLine("content","showContent",0)?.let{lines.add(it)};extraLine("responsible","showResponsible",1)?.let{lines.add(it)}
                 if(has(StampStyle.SUPERVISOR))lines.add("${labels[2]}: ${value("supervisor")}")
+                extraLine("remark","showRemark",2)?.let{lines.add(it)}
                 if(has(StampStyle.TIME))lines.add("${labels[3]}: ${value("time")}")
                 val top=StampLayout.anchor(p,(h-headerH-lineH*lines.size-p*2).coerceAtLeast(p),mainY)
                 val bold=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE;typeface=Typeface.create("sans-serif",Typeface.BOLD);textSize=font}
                 fun textLine(text:String,x:Float,y:Float,maxW:Float,paint:Paint){val safe=android.text.TextUtils.ellipsize(text,TextPaint(paint),maxW.coerceAtLeast(1f),android.text.TextUtils.TruncateAt.END).toString();canvas.drawText(safe,x,y,paint)}
                 canvas.save();canvas.translate(dx,0f)
                 if(headerH>0f){
-                    val header=Paint(Paint.ANTI_ALIAS_FLAG).apply{shader=LinearGradient(0f,top,headerW,top,bg,bg and 0x00ffffff,Shader.TileMode.CLAMP)}
+                    val header=Paint(Paint.ANTI_ALIAS_FLAG).apply{shader=LinearGradient(0f,top,headerW,top,bg,if(bodyOpacity>0f)bg else bg and 0x00ffffff,Shader.TileMode.CLAMP)}
                     canvas.drawRect(0f,top,headerW,top+headerH,header)
                     if(logoOn){canvas.drawRect(0f,top,logoW,top+headerH,Paint().apply{color=Color.WHITE});val logo=renderLogo(layout.optString("logoId",""))
                     if(logo!=null){val fit=minOf(logoW/logo.width,headerH/logo.height);val lw=logo.width*fit;val lh=logo.height*fit;canvas.drawBitmap(logo,null,RectF((logoW-lw)/2,top+(headerH-lh)/2,(logoW+lw)/2,top+(headerH+lh)/2),Paint(Paint.FILTER_BITMAP_FLAG))}}
                     if(projectOn){bold.textSize=font*1.15f;val baseline=top+headerH/2-(bold.ascent()+bold.descent())/2;textLine(value("project").ifBlank{labels[0]},logoW+p,baseline,headerW-logoW-2*p,bold)}
                 }
-                bold.textSize=font;val outline=Paint(bold).apply{color=Color.BLACK;style=Paint.Style.STROKE;strokeWidth=font*.12f;strokeJoin=Paint.Join.ROUND}
-                for((i,line) in lines.withIndex()){val y=top+headerH+p+font+i*lineH;textLine(line,p,y,w-dx-2*p,outline);textLine(line,p,y,w-dx-2*p,bold)}
-                canvas.restore()
-                if(has(StampStyle.COUNT)){val badge="${j.optInt("count")}";bold.textSize=w*.085f*scale;val bw=maxOf(w*.13f*scale,bold.measureText(badge)+p*2);val bh=w*.115f*scale;val bx=StampLayout.anchor(p,w-bw-p,setting("badgeX",1f));val by=StampLayout.anchor(p,h-bh-p,setting("badgeY",0f))
-                canvas.drawRoundRect(RectF(bx,by,bx+bw,by+bh),w*.018f,w*.018f,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xffe0000a.toInt()});canvas.drawText(badge,bx+(bw-bold.measureText(badge))/2,by+bh/2-(bold.ascent()+bold.descent())/2,bold)}
+                bold.textSize=font
+                val panelW=w*.58f*widthScale
+                if(bodyOpacity>0f&&lines.isNotEmpty())canvas.drawRect(0f,top+headerH,panelW,top+headerH+p+lineH*lines.size,Paint().apply{color=Color.argb((bodyOpacity*255).toInt(),255,255,255)})
+                bold.color=if(bodyOpacity>=.5f)Color.BLACK else Color.WHITE
+                val outline=Paint(bold).apply{color=Color.BLACK;style=Paint.Style.STROKE;strokeWidth=font*.12f;strokeJoin=Paint.Join.ROUND}
+                for((i,line) in lines.withIndex()){val y=top+headerH+p+font+i*lineH;val maxW=(if(bodyOpacity>0f)panelW else w-dx)-2*p;if(bodyOpacity<.5f)textLine(line,p,y,maxW,outline);textLine(line,p,y,maxW,bold)}
+                canvas.restore();bold.color=Color.WHITE
+                if(has(StampStyle.COUNT)){val badge=j.optString("stampNumber", "").takeIf{it.isNotBlank()&&it!="null"}?:"${j.optInt("count")}";bold.textSize=w*.085f*scale;val bw=maxOf(w*.13f*scale,bold.measureText(badge)+p*2);val bh=w*.115f*scale;val bx=StampLayout.anchor(p,w-bw-p,setting("badgeX",1f));val by=StampLayout.anchor(p,h-bh-p,setting("badgeY",0f))
+                canvas.drawRoundRect(RectF(bx,by,bx+bw,by+bh),w*.018f,w*.018f,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=0xffe0000a.toInt()});val ink=android.graphics.Rect();bold.getTextBounds(badge,0,badge.length,ink);canvas.drawText(badge,bx+bw/2-(ink.left+ink.right)/2f,by+bh/2-(ink.top+ink.bottom)/2f,bold)}
                 if(has(StampStyle.MAP) && j.optString("drawingId", "").isNotBlank() && j.optString("pinId", "").isNotBlank() && j.has("mapPage") && !j.isNull("mapPage")) {
                     val key=listOf(j.getString("drawingId"),j.getInt("mapPage"),j.getDouble("mapX"),j.getDouble("mapY")).joinToString("|");if(key!=lastMapKey||lastMap==null){val next=drawingFiles.pinBitmap(j.getString("drawingId"),j.optBoolean("mapPdf"),j.optBoolean("mapDxf"),j.getInt("mapPage"),j.getDouble("mapX"),j.getDouble("mapY"));lastMap?.recycle();lastMap=next;lastMapKey=key};val map=lastMap!!
                     run{val mapScale=setting("mapScale",1f,.5f,1.4f);val maxW=b.width*.35f*mapScale;val maxH=b.height*.28f*mapScale;val scale=minOf(maxW/map.width,maxH/map.height);val mw=map.width*scale;val mh=map.height*scale;val manual=layout.optBoolean("mapManual",false);val mx=if(manual)StampLayout.anchor(p,w-mw-p,setting("mapX",0f))else p;val mt=if(manual)StampLayout.anchor(p,h-mh-p,setting("mapY",0f))else (top-mh-p).coerceAtLeast(p);canvas.drawRect(RectF(mx-2,mt-2,mx+mw+2,mt+mh+2),Paint().apply{color=Color.WHITE});canvas.drawBitmap(map,null,RectF(mx,mt,mx+mw,mt+mh),Paint(Paint.FILTER_BITMAP_FLAG))}
@@ -279,7 +288,7 @@ class FastPhotos private constructor(private val context: Context) {
                     "metricsCompare"->mapOf("normal" to indexed().metrics("fast","normal"),"adaptive" to indexed().metrics("fast","adaptive"))
                     "jobs"->indexed().list(call.argument<String>("projectId"),call.argument<String>("drawingId"),call.argument<String>("pinId"))
                     "retry"->{val d=job(call.argument<String>("id")!!);val j=read(d);if(j.optString("state")=="error"){check(indexed().pendingCount()<20){"Pending queue full (20)"};if(j.has("stageSource")){try{finishStage(d,j)}catch(e:Exception){recordStageError(d,e);throw e}}else{j.put("state","pending");write(d,j);worker.execute{process(d)}}};null}
-                    "importPhoto"->{val args=call.arguments as Map<*,*>;val id=args["id"] as String;val bytes=args["bytes"] as ByteArray;require(bytes.size in 1..(30*1024*1024));val d=job(id);val f=File(d,"photo.jpg");if(d.exists()){require(f.exists()&&f.readBytes().contentEquals(bytes)){"Photo ID conflict"};val old=read(d);require(old.optString("projectId")==args["projectId"]&&old.optString("drawingId")==args["drawingId"]){"Photo belongs to another project"}}else{require(d.mkdir());try{val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt);require(opt.outWidth>0&&opt.outHeight>0);f.writeBytes(bytes);val j=JSONObject();for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp","createdMs"))j.put(k,args[k]?:JSONObject.NULL);j.put("state","local");write(d,j)}catch(e:Exception){d.deleteRecursively();throw e}};null}
+                    "importPhoto"->{val args=call.arguments as Map<*,*>;val id=args["id"] as String;val bytes=args["bytes"] as ByteArray;require(bytes.size in 1..(30*1024*1024));val d=job(id);val f=File(d,"photo.jpg");if(d.exists()){require(f.exists()&&f.readBytes().contentEquals(bytes)){"Photo ID conflict"};val old=read(d);require(old.optString("projectId")==args["projectId"]&&old.optString("drawingId")==args["drawingId"]){"Photo belongs to another project"}}else{require(d.mkdir());try{val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt);require(opt.outWidth>0&&opt.outHeight>0);f.writeBytes(bytes);val j=JSONObject();for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp","createdMs"))j.put(k,args[k]?:JSONObject.NULL);j.put("state","local");if(j.optString("pinId", "").isNotBlank()&&!j.isNull("pinId"))j.put("captureSequence",0);write(d,j)}catch(e:Exception){d.deleteRecursively();throw e}};null}
                     "fingerprints"->{
                         val ids=call.argument<List<String>>("ids")?:emptyList();require(ids.size<=1500)
                         val out=linkedMapOf<String,Any?>()
