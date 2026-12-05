@@ -34,7 +34,8 @@ object DxfDrawing {
         require(minX.isFinite()&&maxX.isFinite());val ww=max(1e-6,maxX-minX);val hh=max(1e-6,maxY-minY);val margin=maxEdge/60.0;val scale=(maxEdge-2*margin)/max(ww,hh)
         val width=max(1,(ww*scale+2*margin).toInt());val height=max(1,(hh*scale+2*margin).toInt());val b=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);val c=Canvas(b);c.drawColor(Color.WHITE)
         val p=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.BLACK;strokeWidth=1.5f;style=Paint.Style.STROKE}
-        fun x(v:Double)=((v-minX)*scale+margin).toFloat();fun y(v:Double)=((maxY-v)*scale+margin).toFloat()
+        fun x(v: Double): Float = ((v - minX) * scale + margin).toFloat()
+        fun y(v: Double): Float = ((maxY - v) * scale + margin).toFloat()
         for(e in entities){val xx=e.n(10);val yy=e.n(20);when(e.type){
             "LINE"->c.drawLine(x(xx),y(yy),x(e.n(11)),y(e.n(21)),p)
             "LWPOLYLINE"->{val pts=e.pts();if(pts.isNotEmpty()){val path=Path();path.moveTo(x(pts[0].first),y(pts[0].second));pts.drop(1).forEach{path.lineTo(x(it.first),y(it.second))};if((e.n(70).toInt() and 1)!=0)path.close();c.drawPath(path,p)}}
