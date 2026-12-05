@@ -12,11 +12,15 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+      - name: Select JDK 21 for Flutter and Gradle
+        run: |
+          java -version
+          flutter config --jdk-dir "$JAVA_HOME"
       - name: Verify camera patch policy
         run: python3 test/native/test_shutter_patch.py
       - name: Prepare actual Flutter project

@@ -75,3 +75,10 @@ Tab Variables > New repository variable:
 - Đã chạy 4 bài unittest Python, bao gồm JDK thật tạo khóa tạm và kiểm tra đúng/sai chứng chỉ, sai mật khẩu; kiểm tra output apksigner và aapt bằng mock (không phải APK thật). Kiểm thử chính sách màn trập Java 18 điều kiện cũng đạt. Không thay đổi schema Drive, package, camera, ảnh, sao lưu và ghi chú; chỉ đổi version app và workflow.
 - Chưa có Flutter SDK/Android SDK đầy đủ trong môi trường này, chưa chạy workflow thật trên GitHub hoặc tạo khóa phát hành của người dùng. Không bao gồm khóa ký, APK đã biên dịch hay bí mật trong gói nguồn. Workflow debug hiện tại của người dùng không có trong nguồn V8.3.2 nên phải giữ nguyên ở repo; workflow release mới đã được đưa vào gói. Web V8.3.2 không thay đổi.
 - Tham khảo: https://developer.android.com/studio/publish/app-signing ; https://developer.android.com/tools/apksigner ; https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets
+
+## V8.3.3 - Ban sua JDK 21 (sau CI Hotfix)
+- Run #2: 29/29 Flutter tests passed; Android Lint bi crash `java.util.List.removeLast()` voi JDK 17. Workflow ky co dinh va workflow verify dung Temurin 21, chon JDK bang `flutter config --jdk-dir "$JAVA_HOME"`. Khong tat Lint hay bo test.
+- Giu nguyen 4 Secrets, bien SHA-256, OAuth, package, du lieu va khoa ky. Giu nguyen build.yml cu; chi lay APK tu workflow Build Sitecam fixed-signature release.
+- Giai nen goi Flutter, sao chep ca .github/workflows (cac file moi, khong thay build.yml cu), commit va push len main; chay Run workflow moi, khong Re-run jobs cua commit cu.
+- Kiem tra buoc Select JDK 21 for Flutter and Gradle, 29 tests, Gradle assembleRelease, Verify actual release APK before upload, artifact. Chua co build APK thuc te tai moi truong tao goi.
+- Chua go APK cu truoc khi kiem tra backup, khoi phuc thu tren thiet bi khac neu co the, va xac minh APK moi.

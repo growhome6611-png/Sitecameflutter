@@ -1,5 +1,8 @@
 # Sitecam Flutter V8.3.3 – Fixed signing release
 
+**V8.3.3 JDK 21 hotfix:** GitHub run #2 passed 29 Flutter tests but Android Lint crashed on JDK 17 in `camera_android:lintVitalAnalyzeRelease` (`JavaDocParser`, `List.removeLast`). Use Temurin 21 and explicitly select it in Flutter in the supplied signed and verification workflows. Android Lint, all tests, signing checks, application version and runtime source remain unchanged. The existing user `build.yml` (debug) is not included or replaced. Google documents the corresponding AGP issue 522845800 as fixed in AGP 9.3.2; the JDK change avoids changing the generated Gradle/AGP versions in this hotfix. Full APK build must be verified on GitHub; not run locally.
+
+
 **V8.3.3 CI hotfix (2026-12-05):** the Dashboard widget test now sets an explicit locale and localization delegates, checks Vietnamese and English separately, and retains the read-only metadata assertions. The runtime source, package, version, signing workflow and Drive data are unchanged. Flutter SDK is unavailable locally; the signed workflow must pass all tests before publishing.
 
 
