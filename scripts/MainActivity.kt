@@ -114,8 +114,8 @@ class MainActivity : FlutterActivity() {
             if(call.method == "pick") {
                 if(drawingResult != null){result.error("BUSY","File picker active",null);return@setMethodCallHandler}
                 drawingResult=result
-                try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/pdf","image/*"))},requestDrawing)}catch(e:Exception){drawingResult=null;result.error("PICK",e.message,null)}
-            }else workspace.handle(call,result)
+                try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*";putExtra(Intent.EXTRA_MIME_TYPES,arrayOf("application/pdf","image/*","application/dxf","image/vnd.dxf","application/octet-stream","text/plain"))},requestDrawing)}catch(e:Exception){drawingResult=null;result.error("PICK",e.message,null)}
+            }else if(call.method=="print"){try{SitecamReports(this,workspace).print(this,call.argument<String>("project")?:"",call.argument<List<Map<String,Any?>>>("items")?:emptyList());result.success(null)}catch(e:Exception){result.error("PRINT",e.message,null)}}else workspace.handle(call,result)
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/camera_diagnostics")
             .setMethodCallHandler { call, result ->

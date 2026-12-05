@@ -49,6 +49,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   String? pendingName;
   Timer? statusTimer;
   Timer? queueTimer;
+  Timer? syncTimer;
+  Timer? syncDebounce;
+  Future<void> autoSync()async{final store=workspace;if(!mounted||paused||workspaceVisible||busy||store==null||!store.drive.auto||store.drive.account==null||store.drive.busy||projectId.isEmpty||waiting>0)return;final candidates=store.projects.where((p)=>p['id']==projectId&&p['driveLink']!=null).toList();if(candidates.isEmpty)return;try{await store.drive.sync(candidates.first,store.save);}catch(e){store.drive.status='Đồng bộ: $e';}}
   LocalWorkspace? workspace;
   String projectId='', drawingId='', pinId='', photoKind='Ảnh hiện trường';
   List<Map<String,dynamic>> jobs=[];
@@ -58,12 +61,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> refreshJobs() async {
     if(!android||readingJobs||!mounted)return;
     readingJobs=true;
-    try{final rows=await photoJobs();if(mounted)setState(()=>jobs=rows);}catch(_){}finally{readingJobs=false;}
+    try{final rows=await photoJobs();if(mounted){final old=jobs.where((j)=>['saved','local'].contains(j['state'])).length;final current=rows.where((j)=>['saved','local'].contains(j['state'])).length;setState(()=>jobs=rows);if(current>old&&waiting==0){syncDebounce?.cancel();syncDebounce=Timer(const Duration(seconds:2),()=>unawaited(autoSync()));}}}catch(_){}finally{readingJobs=false;}
   }
   int get waiting => jobs.where((j)=>j['state']=='pending').length;
   int get failures => jobs.where((j)=>j['state']=='error').length;
   Future<void> showWorkspace() async {
     if(!android||workspace==null||busy||workspaceVisible)return;
+    if(workspace!.drive.busy){setState(()=>status='Đang đồng bộ Drive, mở công trình sau khi hoàn tất.');return;}
     workspaceVisible=true;
     await release();
     if(!mounted)return;
@@ -72,12 +76,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     if(!mounted)return;
     if(result!=null){setState((){projectId='${result['projectId']??''}';project='${result['project']??''}';drawingId='${result['drawingId']??''}';pinId='${result['pinId']??''}';location='${result['location']??''}';photoKind='${result['kind']??'Ảnh hiện trường'}';});await prefs?.setString('project',project);await prefs?.setString('location',location);await saveCaptureContext();}
     if(!paused&&!busy&&controller==null)await reopen();
+    unawaited(autoSync());
   }
   Future<void> saveCaptureContext() async {await prefs?.setString('projectId',projectId);await prefs?.setString('drawingId',drawingId);await prefs?.setString('pinId',pinId);await prefs?.setString('photoKind',photoKind);await prefs?.setString('location',location);}
   Future<void> clearPin()async{setState((){pinId='';drawingId='';location='';photoKind='Ảnh hiện trường';});await saveCaptureContext();}
   Future<void> showQueue() async {if(!android||busy)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>const PhotoQueue()));await refreshJobs();}
   Future<void> identity() async {
-    try{final data=await photosChannel.invokeMapMethod<String,dynamic>('identity');if(!mounted)return;final text='Package: ${data?['package']}\nSHA-256: ${(data?['sha256'] as List?)?.join('\n')??''}';await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Thông tin đăng ký Xiaomi'),content:SelectableText(text),actions:[TextButton(onPressed:()async{await Clipboard.setData(ClipboardData(text:text));if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Sao chép')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))]));}catch(e){if(mounted)setState(()=>status='$e');}
+    try{final data=await photosChannel.invokeMapMethod<String,dynamic>('identity');if(!mounted)return;final text='Package: ${data?['package']}\nSHA-1: ${(data?['sha1'] as List?)?.join('\n')??''}\nSHA-256: ${(data?['sha256'] as List?)?.join('\n')??''}';await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Thông tin đăng ký Xiaomi'),content:SelectableText(text),actions:[TextButton(onPressed:()async{await Clipboard.setData(ClipboardData(text:text));if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Sao chép')),TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Đóng'))]));}catch(e){if(mounted)setState(()=>status='$e');}
   }
 
   SharedPreferences? prefs;
@@ -113,6 +118,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     } catch (_) { /* settings are optional */ }
     if (mounted && android) {
       await refreshJobs();
+      if(workspace!=null){unawaited(workspace!.drive.restore());syncTimer=Timer.periodic(const Duration(seconds:30),(_)=>unawaited(autoSync()));}
       if(mounted&&jobs.isNotEmpty){for(final j in jobs){final n=j['count'];if(n is int&&n>count)count=n;}}
       queueTimer=Timer.periodic(const Duration(seconds:2),(_)=>refreshJobs());
       await run(() async {
@@ -135,6 +141,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     paused = true;
     statusTimer?.cancel();
     queueTimer?.cancel();
+    syncTimer?.cancel();
+    syncDebounce?.cancel();
     controller?.dispose();
     controller = null;
     super.dispose();
@@ -266,7 +274,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> processPhoto(XFile photo,{DateTime? taken}) async {
     if(android){
       final n=count+1;
-      final id=await photosChannel.invokeMethod<String>('enqueue',{'path':photo.path,'project':project,'location':location,'time':dateText(taken),'count':n,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp});
+      final mapInfo=<String,dynamic>{};
+      if(stamp&&drawingId.isNotEmpty&&pinId.isNotEmpty){for(final p in workspace?.projects??<Map<String,dynamic>>[]){if(p['id']!=projectId)continue;for(final d in maps(p['drawings'])){if(d['id']!=drawingId)continue;for(final pin in maps(d['pins'])){if(pin['id']!=pinId)continue;mapInfo.addAll({'mapPage':pin['page'],'mapPdf':d['pdf']==true,'mapDxf':d['dxf']==true,'mapX':pin['x'],'mapY':pin['y']});}}}}
+      final id=await photosChannel.invokeMethod<String>('enqueue',{'path':photo.path,'project':project,'location':location,'time':dateText(taken),'count':n,'projectId':projectId,'drawingId':drawingId,'pinId':pinId,'kind':photoKind,'stamp':stamp,...mapInfo});
       if(id==null)throw StateError('Không ghi được ảnh gốc');
       count=n;try{await prefs?.setInt('count',count);}catch(_){}
       status='';unawaited(refreshJobs());return;
@@ -301,7 +311,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   String report() => [
-    'Sitecam Flutter 7.4.0',
+    'Sitecam Flutter 7.5.0',
     if (android) 'Camera máy: có thể thử qua ứng dụng camera hệ thống; không bảo đảm 0.5×/0.6×.',
     'Backend: ${android ? 'Camera2' : 'camera mặc định'}',
     'Platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}',

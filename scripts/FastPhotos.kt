@@ -29,6 +29,9 @@ class FastPhotos private constructor(private val context: Context) {
     private val stage = Executors.newSingleThreadExecutor()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private val drawingFiles by lazy { WorkspaceFiles(context) }
+    private var lastMapKey=""
+    private var lastMap:Bitmap?=null
     private fun job(id: String): File { require(id.matches(Regex("[a-f0-9-]{36}"))); return File(root,id) }
     @Synchronized private fun read(dir: File) = JSONObject(String(AtomicFile(File(dir,"job.json")).readFully(), Charsets.UTF_8))
     @Synchronized private fun write(dir: File, data: JSONObject) {
@@ -44,7 +47,7 @@ class FastPhotos private constructor(private val context: Context) {
         val dir=job(UUID.randomUUID().toString()); check(dir.mkdir())
         try {
             source.copyTo(File(dir,"raw.jpg")); val j=JSONObject()
-            for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp")) j.put(k,args[k] ?: JSONObject.NULL)
+            for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp","mapPage","mapPdf","mapDxf","mapX","mapY")) j.put(k,args[k] ?: JSONObject.NULL)
             j.put("createdMs",System.currentTimeMillis()); j.put("state","pending"); write(dir,j)
             worker.execute { process(dir) }; return dir.name
         } catch(e:Exception) { dir.deleteRecursively(); throw e }
@@ -75,6 +78,10 @@ class FastPhotos private constructor(private val context: Context) {
                 val left=b.width-boxW-p; val top=b.height-layout.height-3*p
                 canvas.drawRoundRect(RectF(left,top,left+boxW,b.height-p),8*u,8*u,Paint().apply{color=0xb3000000.toInt()})
                 canvas.save();canvas.translate(left+p,top+p);layout.draw(canvas);canvas.restore()
+                if(j.optString("drawingId", "").isNotBlank() && j.optString("pinId", "").isNotBlank() && j.has("mapPage") && !j.isNull("mapPage")) {
+                    val key=listOf(j.getString("drawingId"),j.getInt("mapPage"),j.getDouble("mapX"),j.getDouble("mapY")).joinToString("|");if(key!=lastMapKey||lastMap==null){val next=drawingFiles.pinBitmap(j.getString("drawingId"),j.optBoolean("mapPdf"),j.optBoolean("mapDxf"),j.getInt("mapPage"),j.getDouble("mapX"),j.getDouble("mapY"));lastMap?.recycle();lastMap=next;lastMapKey=key};val map=lastMap!!
+                    run{val maxW=b.width*.35f;val maxH=b.height*.28f;val scale=minOf(maxW/map.width,maxH/map.height);val mw=map.width*scale;val mh=map.height*scale;val mt=(top-mh-p).coerceAtLeast(p);canvas.drawRect(RectF(p-2,mt-2,p+mw+2,mt+mh+2),Paint().apply{color=Color.WHITE});canvas.drawBitmap(map,null,RectF(p,mt,p+mw,mt+mh),Paint(Paint.FILTER_BITMAP_FLAG))}
+                }
                 val logo=context.assets.open("flutter_assets/assets/dong_hui_logo.png").use{BitmapFactory.decodeStream(it)}
                 if(logo!=null){try{val lh=logoW*logo.height/logo.width;canvas.drawBitmap(logo,null,RectF(p,b.height-lh-p,p+logoW,b.height-p),Paint(Paint.FILTER_BITMAP_FLAG))}finally{logo.recycle()}}
             }
@@ -109,8 +116,9 @@ class FastPhotos private constructor(private val context: Context) {
                     "enqueue"->stagePhoto(call.arguments as Map<*,*>)
                     "jobs"->entries().mapNotNull{try{map(it)}catch(_:Exception){null}}.sortedByDescending{(it["createdMs"] as? Number)?.toLong() ?: 0L}
                     "retry"->{val d=job(call.argument<String>("id")!!);val j=read(d);if(j.optString("state")=="error"){j.put("state","pending");write(d,j);process(d)};null}
+                    "importPhoto"->{val args=call.arguments as Map<*,*>;val id=args["id"] as String;val bytes=args["bytes"] as ByteArray;require(bytes.size in 1..(30*1024*1024));val d=job(id);val f=File(d,"photo.jpg");if(d.exists()){require(f.exists()&&f.readBytes().contentEquals(bytes)){"Photo ID conflict"};val old=read(d);require(old.optString("projectId")==args["projectId"]&&old.optString("drawingId")==args["drawingId"]){"Photo belongs to another project"}}else{require(d.mkdir());try{val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt);require(opt.outWidth>0&&opt.outHeight>0);f.writeBytes(bytes);val j=JSONObject();for(k in listOf("project","location","time","count","projectId","drawingId","pinId","kind","stamp","createdMs"))j.put(k,args[k]?:JSONObject.NULL);j.put("state","local");write(d,j)}catch(e:Exception){d.deleteRecursively();throw e}};null}
                     "read"->{val d=job(call.argument<String>("id")!!);val f=File(d,"photo.jpg").takeIf{it.isFile}?:File(d,"raw.jpg");f.readBytes()}
-                    "identity"->{val pi=if(Build.VERSION.SDK_INT>=28)context.packageManager.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)else context.packageManager.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_SIGNATURES);val signatures=if(Build.VERSION.SDK_INT>=28)pi.signingInfo?.apkContentsSigners else pi.signatures;mapOf("package" to context.packageName,"sha256" to (signatures?.map{MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString(":"){b->"%02X".format(b.toInt() and 255)}}?:emptyList<String>()))}
+                    "identity"->{val pi=if(Build.VERSION.SDK_INT>=28)context.packageManager.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)else context.packageManager.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_SIGNATURES);val signatures=if(Build.VERSION.SDK_INT>=28)pi.signingInfo?.apkContentsSigners else pi.signatures;mapOf("package" to context.packageName,"sha1" to (signatures?.map{MessageDigest.getInstance("SHA-1").digest(it.toByteArray()).joinToString(":"){b->"%02X".format(b.toInt() and 255)}}?:emptyList<String>()),"sha256" to (signatures?.map{MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString(":"){b->"%02X".format(b.toInt() and 255)}}?:emptyList<String>()))}
                     else->throw IllegalArgumentException("Unknown method")
                 };main.post{result.success(value)}
             }catch(e:Exception){main.post{result.error("FAST_PHOTOS",e.message,null)}}

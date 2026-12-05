@@ -8,8 +8,9 @@ flutter = shutil.which('flutter') or shutil.which('flutter.bat')
 if not flutter: sys.exit('Install Flutter stable and add it to PATH first.')
 if not out.exists():
     subprocess.run([flutter, 'create', '--no-pub', '--org', 'com.growhome', '--project-name', 'sitecam_flutter', '--platforms=android,ios,web', str(out)], check=True)
-for name in ('lib', 'assets'):
-    shutil.copytree(root / name, out / name, dirs_exist_ok=True)
+for name in ('lib', 'assets', 'test'):
+    if (root / name).exists():
+        shutil.copytree(root / name, out / name, dirs_exist_ok=True)
 shutil.copy2(root / 'pubspec.yaml', out / 'pubspec.yaml')
 options = out / 'analysis_options.yaml'
 if options.exists(): options.unlink()  # generated template references flutter_lints, not a pilot dependency
@@ -25,6 +26,8 @@ s = s.replace('android:maxSdkVersion="29" />', 'android:maxSdkVersion="29" tools
 s = s.replace('android:label="sitecam_flutter"', 'android:label="Sitecam Flutter"')
 if 'android:name=".LegacyCameraActivity"' not in s:
     s = s.replace('</application>', '<activity android:name=".LegacyCameraActivity" android:exported="false" android:screenOrientation="portrait" />\n    </application>', 1)
+if 'android.permission.INTERNET' not in s:
+    s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
 manifest.write_text(s)
 gradle = out / 'android/app/build.gradle.kts'
 if gradle.exists():
@@ -56,4 +59,6 @@ shutil.copy2(root / 'scripts/MainActivity.kt', activity)
 shutil.copy2(root / 'scripts/LegacyCameraActivity.kt', activity.parent / 'LegacyCameraActivity.kt')
 shutil.copy2(root / 'scripts/FastPhotos.kt', activity.parent / 'FastPhotos.kt')
 shutil.copy2(root / 'scripts/WorkspaceFiles.kt', activity.parent / 'WorkspaceFiles.kt')
+for name in ('DxfDrawing.kt', 'SitecamReports.kt'):
+    shutil.copy2(root / 'scripts' / name, activity.parent / name)
 print(out)
