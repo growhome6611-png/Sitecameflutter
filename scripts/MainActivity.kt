@@ -1,6 +1,16 @@
 package com.growhome.sitecam_flutter
 
 import android.content.Context
+import android.content.Intent
+import android.app.Activity
+import android.hardware.Camera
+import android.hardware.camera2.CameraDevice
+import android.os.Handler
+import android.os.HandlerThread
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
@@ -8,11 +18,109 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+@Suppress("DEPRECATION")
 class MainActivity : FlutterActivity() {
+    private var captureResult: MethodChannel.Result? = null
+    private val requestLegacy = 731
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestLegacy) {
+            val pending = captureResult
+            captureResult = null
+            if (resultCode == Activity.RESULT_OK) pending?.success(data?.getStringExtra("path"))
+            else if (data?.hasExtra("error") == true) pending?.error("LEGACY", data.getStringExtra("error"), null)
+            else pending?.success(null)
+        }
+    }
+
+    private fun probeCamera2(manager: CameraManager, id: String): String {
+        val thread = HandlerThread("sitecam-probe").apply { start() }
+        val handler = Handler(thread.looper)
+        val latch = CountDownLatch(1)
+        val outcome = AtomicReference("timeout")
+        val finished = AtomicBoolean(false)
+        val callback = object : CameraDevice.StateCallback() {
+            override fun onOpened(camera: CameraDevice) {
+                camera.close()
+                if (!finished.get()) outcome.set("OPEN OK")
+                latch.countDown()
+                thread.quitSafely()
+            }
+            override fun onDisconnected(camera: CameraDevice) {
+                camera.close(); outcome.set("disconnected"); latch.countDown(); thread.quitSafely()
+            }
+            override fun onError(camera: CameraDevice, error: Int) {
+                camera.close(); outcome.set("error $error"); latch.countDown(); thread.quitSafely()
+            }
+        }
+        return try {
+            manager.openCamera(id, callback, handler)
+            val completed = latch.await(4, TimeUnit.SECONDS)
+            finished.set(true)
+            // A late callback still closes the camera. Do not quit its handler early.
+            if (!completed) handler.postDelayed({ thread.quitSafely() }, 15000)
+            if (completed) outcome.get() else "timeout; stop scan"
+        } catch (e: Exception) { thread.quitSafely(); "${e.javaClass.simpleName}: ${e.message}" }
+    }
+
+    private fun deepScan(): Map<String, Any> {
+        val lines = mutableListOf("Native open test (Camera permission required)")
+        val legacy = mutableListOf<Map<String, Any>>()
+        val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        // Only IDs exposed by Android's public APIs. No permission bypass.
+        for (id in manager.cameraIdList) {
+            val outcome = probeCamera2(manager, id)
+            lines.add("Camera2 ID $id: $outcome")
+            if (outcome.startsWith("timeout")) return mapOf("report" to lines.joinToString("\n"), "legacy" to legacy)
+            Thread.sleep(250)
+        }
+        val count = Camera.getNumberOfCameras()
+        lines.add("Camera1 count: $count")
+        for (id in 0 until count) {
+            var camera: Camera? = null
+            try {
+                val info = Camera.CameraInfo()
+                Camera.getCameraInfo(id, info)
+                camera = Camera.open(id)
+                val p = camera.parameters
+                val side = if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) "back" else "front"
+                val fov = p.horizontalViewAngle
+                val vfov = p.verticalViewAngle
+                val focal = p.focalLength
+                lines.add("Camera1 ID $id | $side | OPEN OK | focal mm: $focal | HFOV: $fov | VFOV: $vfov | rotation: ${info.orientation}")
+                legacy.add(mapOf("id" to id, "side" to side, "fov" to fov.toDouble(), "focal" to focal.toDouble()))
+            } catch (e: Exception) { lines.add("Camera1 ID $id: ${e.javaClass.simpleName}: ${e.message}") }
+            finally { try { camera?.release() } catch (_: Exception) {} }
+            Thread.sleep(250)
+        }
+        return mapOf("report" to lines.joinToString("\n"), "legacy" to legacy)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/camera_diagnostics")
             .setMethodCallHandler { call, result ->
+                if (call.method == "deepScan") {
+                    Thread {
+                        try {
+                            val report = deepScan()
+                            runOnUiThread { result.success(report) }
+                        } catch (e: Exception) { runOnUiThread { result.error("DEEP_SCAN", e.message, null) } }
+                    }.start()
+                    return@setMethodCallHandler
+                }
+                if (call.method == "captureLegacy") {
+                    val id = call.argument<Int>("id")
+                    if (id == null || id !in 0 until Camera.getNumberOfCameras()) {
+                        result.error("ID", "Camera1 ID unavailable", null); return@setMethodCallHandler
+                    }
+                    if (captureResult != null) { result.error("BUSY", "Capture already running", null); return@setMethodCallHandler }
+                    captureResult = result
+                    try { startActivityForResult(Intent(this, LegacyCameraActivity::class.java).putExtra("id", id), requestLegacy) }
+                    catch (e: Exception) { captureResult = null; result.error("LEGACY", e.message, null) }
+                    return@setMethodCallHandler
+                }
                 if (call.method != "scan") { result.notImplemented(); return@setMethodCallHandler }
                 try {
                     val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager

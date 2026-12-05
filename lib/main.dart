@@ -41,7 +41,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Uint8List? lastPhoto;
   String? pendingPath;
   int count = 0;
-  String project = '', location = '', nativeReport = '';
+  String project = '', location = '', nativeReport = '', deepReport = '';
+  List<Map<String, dynamic>> legacyCameras = [];
   bool stamp = true;
   Uint8List? pendingBytes;
   String? pendingName;
@@ -74,6 +75,18 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         count = prefs?.getInt('count') ?? 0;
       });
     } catch (_) { /* settings are optional */ }
+    if (mounted && android) {
+      await run(() async {
+        final lost = await picker.retrieveLostData();
+        if (!mounted || lost.isEmpty) return;
+        final files = lost.files;
+        if (files != null && files.isNotEmpty) {
+          await processPhoto(files.first);
+        } else if (lost.exception != null) {
+          status = 'Không khôi phục được ảnh: ${lost.exception}';
+        }
+      });
+    }
     if (mounted) await scan();
   }
 
@@ -166,7 +179,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         }
       } catch (_) { minZoom = 1; maxZoom = 1; zoom = 1; }
       tested[camera.name] = '${minZoom.toStringAsFixed(2)} – ${maxZoom.toStringAsFixed(2)}×';
-      status = '';
+      if (pendingPath == null && !status.startsWith('Đã lưu ảnh') && !status.startsWith('Không khôi phục')) status = '';
     } catch (e) {
       controller = null;
       await next.dispose();
@@ -239,16 +252,19 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   String report() => [
-    'Sitecam Flutter 7.1.0',
+    'Sitecam Flutter 7.3.0',
+    if (android) 'Camera máy: có thể thử qua ứng dụng camera hệ thống; không bảo đảm 0.5×/0.6×.',
     'Backend: ${android ? 'Camera2' : 'camera mặc định'}',
     'Platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}',
     'Cameras: ${cameras.length}',
     for (final c in cameras) '${label(c)} | ID: ${c.name} | rotation: ${c.sensorOrientation} | zoom: ${tested[c.name] ?? 'Chưa thử'}',
     'Status: $status',
     if (nativeReport.isNotEmpty) nativeReport,
+    if (deepReport.isNotEmpty) deepReport,
   ].join('\n');
 
   Future<void> diagnostics() async {
+    if (busy || paused) return;
     if (android) {
       try { nativeReport = await nativeChannel.invokeMethod<String>('scan') ?? ''; }
       catch (e) { nativeReport = 'Native scan error: $e'; }
@@ -257,8 +273,54 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     showDialog<void>(context: context, builder: (context) => AlertDialog(
       title: const Text('Chẩn đoán ống kính'),
       content: SizedBox(width: 520, child: SingleChildScrollView(child: SelectableText(report(), style: const TextStyle(fontSize: 13)))),
-      actions: [TextButton(onPressed: () async { await Clipboard.setData(ClipboardData(text: report())); if (context.mounted) Navigator.pop(context); }, child: const Text('Sao chép')), TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
+      actions: [if (android) TextButton(onPressed: () { Navigator.pop(context); nativeTest(); }, child: const Text('Quét chuyên sâu')), TextButton(onPressed: () async { await Clipboard.setData(ClipboardData(text: report())); if (context.mounted) Navigator.pop(context); }, child: const Text('Sao chép')), TextButton(onPressed: () => Navigator.pop(context), child: const Text('Đóng'))],
     ));
+  }
+
+  Future<void> nativeTest() async {
+    if (!android || busy || paused || pendingPath != null) return;
+    await run(() async {
+      legacyCameras = [];
+      deepReport = '';
+      await release();
+      if (paused || !mounted) return;
+      status = 'Đang kiểm tra từng camera native…';
+      if (mounted) setState(() {});
+      nativeReport = await nativeChannel.invokeMethod<String>('scan') ?? '';
+      final result = await nativeChannel.invokeMapMethod<String, dynamic>('deepScan');
+      deepReport = result?['report']?.toString() ?? 'Không có kết quả';
+      final entries = result?['legacy'];
+      if (entries is List) {
+        legacyCameras = entries.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      }
+      status = 'Đã quét native';
+    });
+    if (mounted && !paused && !busy && controller == null) await reopen();
+    if (!mounted || paused || busy) return;
+    await diagnostics();
+  }
+
+  Future<void> legacyMenu() async {
+    if (!android || busy || paused || pendingPath != null) return;
+    if (legacyCameras.isEmpty) { await nativeTest(); return; }
+    final id = await showModalBottomSheet<int>(context: context, builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const ListTile(title: Text('Chọn camera native Camera1'), subtitle: Text('Góc nhìn do driver báo; chưa xác nhận là camera siêu rộng.')),
+      Flexible(child: ListView(shrinkWrap: true, children: [
+        for (final c in legacyCameras) ListTile(leading: const Icon(Icons.camera_alt_outlined), title: Text('Camera1 #${c['id']} · ${c['side'] == 'back' ? 'Sau' : 'Trước'}'), subtitle: Text('HFOV ${c['fov']}° · Tiêu cự ${c['focal']} mm'), onTap: () => Navigator.pop(ctx, (c['id'] as num).toInt())),
+      ])),
+    ])));
+    if (id == null || !mounted || paused || busy) return;
+    await run(() async {
+      await release();
+      if (paused || !mounted) return;
+      final path = await nativeChannel.invokeMethod<String>('captureLegacy', {'id': id});
+      if (path != null && mounted) await processPhoto(XFile(path));
+    });
+    if (mounted && !paused && !busy && controller == null) {
+      final message = status;
+      await reopen();
+      if (mounted && message.isNotEmpty) setState(() => status = message);
+    }
   }
 
   Future<void> galleryMenu() async {
@@ -268,12 +330,34 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     ])));
     if (!mounted) return;
     if (action == 'view') viewPhoto();
-    if (action == 'pick') await run(() async {
-      if (pendingPath != null) { status = 'Hãy xử lý ảnh chưa lưu trước.'; return; }
-      final photo = await picker.pickImage(source: ImageSource.gallery);
+    if (action == 'pick') await externalPhoto(ImageSource.gallery);
+  }
+
+  // Android uses the system image-capture intent, not a fake zoom level.
+  // Release our camera first, so the external camera can acquire it.
+  Future<void> externalPhoto(ImageSource source) async {
+    if (busy || paused || !mounted) return;
+    await run(() async {
+      if (pendingPath != null) {
+        status = 'Hãy xử lý ảnh chưa lưu trước.';
+        return;
+      }
+      status = '';
+      await release();
+      final photo = await picker.pickImage(source: source);
+      if (!mounted) return;
       if (photo != null) await processPhoto(photo);
     });
+    // If Android has not resumed us yet, the lifecycle observer reopens it.
+    if (mounted && !paused && controller == null && !busy) {
+      final message = status;
+      await reopen();
+      if (mounted && message.isNotEmpty && !busy && controller != null) {
+        setState(() => status = message);
+      }
+    }
   }
+
 
   void viewPhoto() {
     final bytes = lastPhoto;
@@ -374,7 +458,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(titleSpacing: 12, title: Row(children: [Image.asset('assets/sitecam.png', width: 30, height: 30), const SizedBox(width: 9), const Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('SITECAM', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)), Text('7.1 · Camera', style: TextStyle(fontSize: 11, color: Colors.grey))]))]), actions: [IconButton(tooltip: 'Ống kính', onPressed: diagnostics, icon: const Icon(Icons.info_outline)), IconButton(tooltip: 'Quét lại', onPressed: busy ? null : scan, icon: const Icon(Icons.refresh)), IconButton(tooltip: 'Cài đặt', onPressed: busy ? null : settings, icon: const Icon(Icons.settings_outlined))]),
+    appBar: AppBar(titleSpacing: 12, title: Row(children: [Image.asset('assets/sitecam.png', width: 30, height: 30), const SizedBox(width: 9), const Flexible(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('SITECAM', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)), Text('7.3 · Native', style: TextStyle(fontSize: 11, color: Colors.grey))]))]), actions: [IconButton(tooltip: 'Ống kính', onPressed: diagnostics, icon: const Icon(Icons.info_outline)), IconButton(tooltip: 'Quét lại', onPressed: busy ? null : scan, icon: const Icon(Icons.refresh)), IconButton(tooltip: 'Cài đặt', onPressed: busy ? null : settings, icon: const Icon(Icons.settings_outlined))]),
     body: SafeArea(top: false, child: Column(children: [
       Expanded(child: ColoredBox(color: Colors.black, child: Stack(fit: StackFit.expand, children: [
         Theme(data: ThemeData.dark(), child: preview()),
@@ -388,6 +472,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         if (minZoom <= 1 && maxZoom >= 1) TextButton(onPressed: ready ? () => changeZoom(1) : null, child: const Text('1×')),
         if (maxZoom >= 2 && minZoom <= 2) TextButton(onPressed: ready ? () => changeZoom(2) : null, child: const Text('2×')),
       ])),
+      if (android) Wrap(alignment: WrapAlignment.center, spacing: 4, children: [
+        TextButton.icon(onPressed: busy || paused || pendingPath != null ? null : legacyMenu, icon: const Icon(Icons.camera_outlined, size: 17), label: const Text('Camera1 Native', style: TextStyle(fontSize: 12)), style: TextButton.styleFrom(visualDensity: VisualDensity.compact)),
+        TextButton.icon(onPressed: busy || paused || pendingPath != null ? null : () => externalPhoto(ImageSource.camera), icon: const Icon(Icons.camera_alt_outlined, size: 17), label: const Text('Camera máy', style: TextStyle(fontSize: 12)), style: TextButton.styleFrom(visualDensity: VisualDensity.compact)),
+      ]),
       if (maxZoom > minZoom) SizedBox(height: 36, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18), child: Row(children: [Expanded(child: Slider(min: minZoom, max: maxZoom, value: zoom.clamp(minZoom, maxZoom).toDouble(), onChanged: ready ? (v) { setState(() => zoom = v); } : null, onChangeEnd: ready ? changeZoom : null)), Text('${zoom.toStringAsFixed(2)}×', style: const TextStyle(fontSize: 12))]))),
       if (pendingPath != null) Wrap(children: [TextButton(onPressed: busy ? null : () => run(savePending), child: const Text('Lưu lại')), TextButton(onPressed: busy ? null : () => setState(() { pendingPath = null; pendingBytes = null; pendingName = null; status = 'Đã bỏ yêu cầu lưu ảnh'; }), child: const Text('Bỏ qua'))]),
       Padding(padding: const EdgeInsets.fromLTRB(12, 2, 12, 8), child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [

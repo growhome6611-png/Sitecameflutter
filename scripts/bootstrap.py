@@ -23,6 +23,8 @@ if 'android.permission.CAMERA' not in s:
     s = s.replace('<application', '<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:replace="android:maxSdkVersion" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application', 1)
 s = s.replace('android:maxSdkVersion="29" />', 'android:maxSdkVersion="29" tools:replace="android:maxSdkVersion" />')
 s = s.replace('android:label="sitecam_flutter"', 'android:label="Sitecam Flutter"')
+if 'android:name=".LegacyCameraActivity"' not in s:
+    s = s.replace('</application>', '<activity android:name=".LegacyCameraActivity" android:exported="false" android:screenOrientation="portrait" />\n    </application>', 1)
 manifest.write_text(s)
 gradle = out / 'android/app/build.gradle.kts'
 if gradle.exists():
@@ -35,4 +37,5 @@ activity = out / 'android/app/src/main/kotlin/com/growhome/sitecam_flutter/MainA
 if not activity.exists():
     raise RuntimeError(f'Expected generated Kotlin activity: {activity}')
 shutil.copy2(root / 'scripts/MainActivity.kt', activity)
+shutil.copy2(root / 'scripts/LegacyCameraActivity.kt', activity.parent / 'LegacyCameraActivity.kt')
 print(out)
