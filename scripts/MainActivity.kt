@@ -23,6 +23,8 @@ class MainActivity : FlutterActivity() {
     private var captureResult: MethodChannel.Result? = null
     private val requestLegacy = 731
     private val requestDrawing = 732
+    private val requestLogo = 733
+    private var logoResult: MethodChannel.Result? = null
     private var drawingResult: MethodChannel.Result? = null
     private val workspace by lazy { WorkspaceFiles(applicationContext) }
 
@@ -32,6 +34,11 @@ class MainActivity : FlutterActivity() {
             val pending = drawingResult; drawingResult = null
             val uri = data?.data
             if (pending != null) { if(resultCode == Activity.RESULT_OK && uri != null) workspace.importUri(uri,pending) else pending.success(null) }
+        }
+        if (requestCode == requestLogo) {
+            val pending=logoResult; logoResult=null
+            val uri=data?.data
+            if(pending!=null){if(resultCode==Activity.RESULT_OK&&uri!=null)FastPhotos.get(applicationContext).importLogo(uri,pending) else pending.success(null)}
         }
         if (requestCode == requestLegacy) {
             val pending = captureResult
@@ -108,7 +115,13 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val fastPhotos = FastPhotos.get(applicationContext)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/fast_photos").setMethodCallHandler(fastPhotos::handle)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/fast_photos").setMethodCallHandler { call, result ->
+            if(call.method=="pickStampLogo"){
+                if(logoResult!=null){result.error("BUSY","Logo picker active",null);return@setMethodCallHandler}
+                logoResult=result
+                try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="image/*"},requestLogo)}catch(e:Exception){logoResult=null;result.error("LOGO",e.message,null)}
+            }else fastPhotos.handle(call,result)
+        }
         fastPhotos.resume()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/workspace").setMethodCallHandler { call, result ->
             if(call.method == "pick") {
@@ -119,6 +132,18 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sitecam/camera_diagnostics")
             .setMethodCallHandler { call, result ->
+                if (call.method == "setFastShutter" || call.method == "fastShutterStats") {
+                    try {
+                        // The policy lives in the private Camera2 plugin. Keep native fallback
+                        // usable if this optional experimental component is unavailable.
+                        val policy = Class.forName("io.flutter.plugins.camera.SitecamCapturePolicy")
+                        if (call.method == "setFastShutter") {
+                            policy.getMethod("setEnabled", java.lang.Boolean.TYPE).invoke(null, call.argument<Boolean>("enabled") == true)
+                        }
+                        result.success(policy.getMethod("stats").invoke(null))
+                    } catch (e: Exception) { result.error("FAST_SHUTTER", e.message, null) }
+                    return@setMethodCallHandler
+                }
                 if (call.method == "deepScan") {
                     Thread {
                         try {

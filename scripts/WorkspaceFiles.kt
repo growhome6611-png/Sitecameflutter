@@ -13,6 +13,7 @@ import java.io.File
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodCall
 import android.os.Handler
@@ -20,6 +21,13 @@ import android.os.Looper
 
 class WorkspaceFiles(private val context: Context) {
     private val pool=Executors.newSingleThreadExecutor()
+    private val renderPool=Executors.newSingleThreadExecutor()
+    private val readPool=Executors.newSingleThreadExecutor()
+    private val fingerprints=AssetFingerprint(512)
+    private val detailPending=AtomicBoolean(false)
+    // Compressed pages only; never retain full-resolution bitmaps.
+    private val frames=LinkedHashMap<String,Map<String,Any>>(8,0.75f,true)
+    private var frameBytes=0L
     private val main=Handler(Looper.getMainLooper())
     private val root=File(context.filesDir,"sitecam_drawings").apply{mkdirs()}
     private fun get(id:String):File { require(id.matches(Regex("[a-f0-9-]{36}")));return File(root,id) }
@@ -46,7 +54,40 @@ class WorkspaceFiles(private val context: Context) {
     fun pinBitmap(id:String,pdf:Boolean,dxf:Boolean,page:Int,x:Double,y:Double,maxEdge:Int=700):Bitmap{
         val b=bitmap(id,pdf,page,dxf,maxEdge);val target=b.copy(Bitmap.Config.ARGB_8888,true)?:error("Cannot allocate drawing");if(target!==b)b.recycle();val c=Canvas(target);val r=(maxOf(target.width,target.height)*.025f).coerceAtLeast(5f);val xx=(x.coerceIn(0.0,1.0)*target.width).toFloat();val yy=(y.coerceIn(0.0,1.0)*target.height).toFloat();c.drawCircle(xx,yy,r+2,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.WHITE});c.drawCircle(xx,yy,r,Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.RED});return target
     }
-    private fun render(call:MethodCall):ByteArray{val b=bitmap(call.argument<String>("id")!!,call.argument<Boolean>("pdf")?:false,call.argument<Int>("page")?:0,call.argument<Boolean>("dxf")?:false);try{return ByteArrayOutputStream().use{b.compress(Bitmap.CompressFormat.JPEG,92,it);it.toByteArray()}}finally{b.recycle()}}
+    private fun renderFrame(call:MethodCall):Map<String,Any>{
+        val id=call.argument<String>("id")!!;val file=get(id)
+        val pdf=call.argument<Boolean>("pdf")?:false;val dxf=call.argument<Boolean>("dxf")?:false;val page=call.argument<Int>("page")?:0
+        val key="$id|$pdf|$dxf|$page|${file.length()}|${file.lastModified()}"
+        frames[key]?.let{return it}
+        val b=bitmap(id,pdf,page,dxf)
+        val frame=try{val bytes=ByteArrayOutputStream().use{check(b.compress(Bitmap.CompressFormat.JPEG,92,it));it.toByteArray()};mapOf("bytes" to bytes,"width" to b.width,"height" to b.height)}finally{b.recycle()}
+        val size=(frame["bytes"] as ByteArray).size.toLong()
+        if(size<=12L*1024*1024){frames[key]=frame;frameBytes+=size
+            while(frames.size>6||frameBytes>12L*1024*1024){val first=frames.entries.iterator();val entry=first.next();frameBytes-=(entry.value["bytes"] as ByteArray).size;first.remove()}}
+        return frame
+    }
+    // Render a bounded viewport directly from PDF points, not from the overview JPEG.
+    private fun renderDetail(call:MethodCall):Map<String,Any>{
+        val file=get(call.argument<String>("id")!!)
+        val page=call.argument<Int>("page")?:0
+        fun coordinate(name:String)=call.argument<Number>(name)?.toDouble()?:error("Missing $name")
+        val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer=try{PdfRenderer(fd)}catch(e:Exception){fd.close();throw e}
+        renderer.use{r->r.openPage(page).use{p->
+            val g=PdfDetailGeometry.calculate(p.width,p.height,coordinate("left"),coordinate("top"),coordinate("right"),coordinate("bottom"),call.argument<Int>("edge")?:1800)
+            val bitmap=Bitmap.createBitmap(g.width,g.height,Bitmap.Config.ARGB_8888)
+            try{
+                bitmap.eraseColor(Color.WHITE)
+                val matrix=Matrix().apply{setValues(floatArrayOf(g.sx,0f,g.tx,0f,g.sy,g.ty,0f,0f,1f))}
+                p.render(bitmap,null,matrix,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val bytes=ByteArrayOutputStream().use{check(bitmap.compress(Bitmap.CompressFormat.JPEG,96,it));it.toByteArray()}
+                return mapOf("bytes" to bytes,"width" to g.width,"height" to g.height)
+            }finally{bitmap.recycle()}
+        }}
+    }
     private fun importBytes(call:MethodCall):Map<String,Any>{val bytes=call.argument<ByteArray>("bytes")!!;require(bytes.size in 1..(100*1024*1024));val id=call.argument<String>("id")?:UUID.randomUUID().toString();val f=get(id);val name=call.argument<String>("name")!!;val type=call.argument<String>("mime")?:"";if(f.exists()){require(f.length()==bytes.size.toLong()&&f.readBytes().contentEquals(bytes)){"Drawing ID conflict"};return inspect(f,name,type)};try{val temp=File(root,"$id.tmp");temp.writeBytes(bytes);require(temp.renameTo(f));return inspect(f,name,type)}catch(e:Exception){f.delete();throw e}}
-    fun handle(call:MethodCall,result:MethodChannel.Result){pool.execute{try{val value=when(call.method){"render"->render(call);"readDrawing"->{val f=get(call.argument<String>("id")!!);require(f.length()<=100L*1024*1024);f.readBytes()};"importBytes"->importBytes(call);"report","reportImages"->SitecamReports(context,this).export(call.argument<String>("project")?:"",call.argument<List<Map<String,Any?>>>("items")?:emptyList(),call.method=="reportImages",call.argument<Map<String,Any?>>("options")?:emptyMap());else->throw IllegalArgumentException("Unknown workspace action")};main.post{result.success(value)}}catch(e:Exception){main.post{result.error("WORKSPACE",e.message,null)}}}}
+    fun handle(call:MethodCall,result:MethodChannel.Result){
+        val detail=call.method=="renderDetail"
+        if(detail&&!detailPending.compareAndSet(false,true)){result.error("DETAIL_BUSY","PDF detail busy",null);return}
+        val executor=when(call.method){"render","renderFrame","prefetchFrame","renderDetail"->renderPool;"readDrawing","drawingFingerprint","inspectDrawing"->readPool;else->pool};executor.execute{try{val value=when(call.method){"render"->renderFrame(call)["bytes"];"renderFrame"->renderFrame(call);"renderDetail"->renderDetail(call);"prefetchFrame"->{renderFrame(call);null};"readDrawing"->{val f=get(call.argument<String>("id")!!);require(f.length()<=100L*1024*1024);f.readBytes()};"drawingFingerprint"->fingerprints.get(get(call.argument<String>("id")!!),100L*1024*1024);"inspectDrawing"->inspect(get(call.argument<String>("id")!!),call.argument<String>("name")!!,call.argument<String>("mime")?:"");"importBytes"->importBytes(call);"qualityDashboard"->QualityDashboard.calculate(call.argument<Map<String,Any?>>("project")?:emptyMap(),call.argument<List<Map<String,Any?>>>("jobs")?:emptyList(),call.argument<String>("today")?:"",call.argument<String>("period")?:"all",call.argument<String>("drawingId")?:"",call.argument<String>("team"));"report","reportImages"->SitecamReports(context,this).export(call.argument<String>("project")?:"",call.argument<List<Map<String,Any?>>>("items")?:emptyList(),call.method=="reportImages",call.argument<Map<String,Any?>>("options")?:emptyMap());else->throw IllegalArgumentException("Unknown workspace action")};main.post{result.success(value)}}catch(e:Exception){main.post{result.error("WORKSPACE",e.message,null)}}catch(e:OutOfMemoryError){if(!detail)throw e;main.post{result.error("DETAIL_MEMORY","Not enough memory for PDF detail",null)}}finally{if(detail)detailPending.set(false)}}}
 }

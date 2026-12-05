@@ -16,3 +16,15 @@ Map<String,dynamic> mergeSnapshots(Map<String,dynamic> base,Map<String,dynamic> 
   for(final source in [base,a,b]){for(final entry in _byId(source['photos']).entries){if(photos.containsKey(entry.key)&&!sameContent(photos[entry.key],entry.value))throw StateError('Ảnh cùng ID nhưng khác metadata');photos[entry.key]=entry.value;}for(final e in _m(source['assets']).entries){if(assets.containsKey(e.key)&&!sameContent(assets[e.key],e.value))throw StateError('Nội dung file cùng ID không giống nhau');assets[e.key]=e.value;}}
   final ids=photos.keys.toList()..sort();return {'unit':a['unit'],'drawing':drawing,'photos':[for(final id in ids)photos[id]],'assets':assets};
 }
+
+/// Validate the immutable revision graph. Missing ancestors are possible after
+/// older versions pruned history; cycles or unreachable nodes are not valid.
+List<String> revisionHeads(Map<String,Map<String,dynamic>> nodes){
+  final referenced=<String>{};
+  for(final e in nodes.entries){final parents=(e.value['parents'] as List).cast<String>();if(parents.length!=parents.toSet().length||parents.contains(e.key))throw StateError('Chuỗi phiên bản không hợp lệ');referenced.addAll(parents);}
+  final heads=nodes.keys.where((h)=>!referenced.contains(h)).toList()..sort();
+  if(nodes.isNotEmpty&&heads.isEmpty)throw StateError('Chuỗi phiên bản không có đầu');
+  final done=<String>{},visiting=<String>{};
+  void visit(String h){if(!nodes.containsKey(h)||done.contains(h))return;if(!visiting.add(h))throw StateError('Chuỗi phiên bản có vòng lặp');for(final p in (nodes[h]!['parents'] as List).cast<String>()){visit(p);}visiting.remove(h);done.add(h);}
+  for(final h in heads){visit(h);}if(done.length!=nodes.length)throw StateError('Chuỗi phiên bản không liên kết');return heads;
+}

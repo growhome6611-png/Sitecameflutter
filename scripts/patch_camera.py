@@ -80,6 +80,9 @@ def prepare(out, flutter):
         patch_package(dest)
     elif MARK not in (dest/'android/src/main/java/io/flutter/plugins/camera/features/resolution/ResolutionFeature.java').read_text():
         raise RuntimeError('Local camera patch missing')
+    # Handle local rebuilds as well as fresh GitHub runners.
+    from patch_shutter import patch_shutter
+    patch_shutter(dest)
     with (out/'pubspec.yaml').open('a') as f:
         f.write('\ndependency_overrides:\n  camera_android:\n    path: sitecam_camera_android\n')
     subprocess.run([flutter, 'pub', 'get'], cwd=out, check=True)

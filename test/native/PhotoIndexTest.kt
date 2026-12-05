@@ -1,0 +1,48 @@
+package com.growhome.sitecam_flutter
+
+import kotlin.concurrent.thread
+
+private fun row(id:String, state:String, count:Int, created:Long, project:String="A", drawing:String="D", pin:String="P") =
+    mapOf("id" to id,"state" to state,"count" to count,"createdMs" to created,"projectId" to project,"drawingId" to drawing,"pinId" to pin)
+fun main(){
+    val idx=PhotoIndex()
+    check(idx.pendingCount()==0)
+    idx.put(row("one","pending",1,10));idx.put(row("two","pending",2,20))
+    check(idx.pendingCount()==2)
+    idx.put(row("one","saved",1,10));check(idx.summary()["completed"]==1 && idx.pendingCount()==1)
+    idx.put(row("two","error",2,20));check(idx.summary()["errors"]==1 && idx.pendingCount()==0)
+    idx.put(row("two","pending",2,20));idx.put(row("two","saved",2,20));check(idx.summary()["completed"]==2 && idx.summary()["errors"]==0)
+    idx.put(row("two","saved",2,20));check(idx.summary()["completed"]==2)
+    idx.put(row("three","local",4,5,"B","E","Q"));check(idx.summary()["maxCount"]==4)
+    check((idx.summary()["latest"] as Map<*,*>)["id"]=="two")
+    check(idx.list("A","D","P").map{it["id"]}==listOf("two","one"));check(idx.list("B",null,null).size==1)
+    val threads=(1..4).map{t->thread{repeat(1000){i->val id="$t-$i";idx.put(row(id,"pending",i,100L+i));idx.put(row(id,"saved",i,100L+i))}}};threads.forEach{it.join()}
+    check(idx.pendingCount()==0 && idx.summary()["completed"]==4003)
+    check(idx.list(null,null,null).size==4003)
+    idx.put(row("two","saved",2,20,"B","E","Q"))
+    check(idx.list("A","D","P").none{it["id"]=="two"})
+    check(idx.list("B","E","Q").map{it["id"]}.toSet()==setOf("two","three"))
+    check(idx.list("A","E",null).isEmpty());check(idx.list(null,null,"Q").size==2)
+    val recovery=PhotoIndex()
+    recovery.put(row("recover","staging",1,1));check(recovery.pendingCount()==1)
+    recovery.put(row("recover","pending",1,1));check(recovery.pendingCount()==1)
+    recovery.put(row("recover","error",1,1));check(recovery.pendingCount()==0&&recovery.summary()["errors"]==1)
+    recovery.put(row("recover","pending",1,1));recovery.put(row("recover","saved",1,1));check(recovery.summary()["completed"]==1&&recovery.pendingCount()==0)
+    println("PASS: recovery staging, pending, error and completed states")
+    val metrics=PhotoIndex()
+    for(i in 1..25)metrics.put(row("metric-$i","saved",i,i.toLong())+mapOf("captureMs" to i*10,"stageMs" to i,"processMs" to i*20,"quality" to "fast"))
+    metrics.put(row("detail","saved",99,99)+mapOf("captureMs" to 9999,"quality" to "detail"))
+    metrics.put(row("pending","pending",100,100)+mapOf("captureMs" to 9999,"quality" to "fast"))
+    val result=metrics.metrics("fast");check(result["samples"]==20);check(result["captureP50"]==150L);check(result["captureP90"]==230L);check(result["stageP50"]==15L)
+    check(metrics.metrics("standard")["captureP50"]==null)
+    val trial=PhotoIndex()
+    trial.put(row("old","saved",1,1)+mapOf("captureMs" to 9999,"quality" to "fast"))
+    trial.put(row("normal","saved",2,2)+mapOf("captureMs" to 500,"quality" to "fast","capturePolicy" to "normal"))
+    trial.put(row("adaptive","saved",3,3)+mapOf("captureMs" to 300,"quality" to "fast","capturePolicy" to "adaptive"))
+    trial.put(row("detail2","saved",4,4)+mapOf("captureMs" to 9999,"quality" to "detail","capturePolicy" to "normal"))
+    check(trial.metrics("fast","normal")["captureP50"]==500L && trial.metrics("fast","adaptive")["captureP50"]==300L)
+    check(trial.metrics("fast","normal")["samples"]==1 && trial.metrics("fast","adaptive")["samples"]==1)
+    println("PASS: trial-group metrics exclude older and other quality captures")
+    println("PASS: secondary indices, reassignment, last 20 samples, percentiles and mode filter")
+    println("PASS: state transitions, retry, duplicate update, latest, filtering, and 4000 concurrent job transitions")
+}
