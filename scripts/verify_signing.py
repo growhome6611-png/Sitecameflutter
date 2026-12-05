@@ -7,6 +7,9 @@ import re
 import subprocess
 
 PACKAGE = 'com.growhome.sitecam_flutter'
+# Deliberately pin the verifier, not the Gradle compiler. Build Tools 37
+# changed the CLI certificate labels. Never silently pick a different tool.
+VERIFY_BUILD_TOOLS = '36.0.0'
 
 def normalize(value, length=64):
     result = value.strip().replace(':', '').lower()
@@ -45,15 +48,27 @@ def sdk_tools():
     sdk = os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME')
     if not sdk:
         raise ValueError('Android SDK path missing')
-    candidates = [p for p in (Path(sdk) / 'build-tools').iterdir() if (p / 'apksigner').is_file() and (p / 'aapt').is_file()]
-    if not candidates:
-        raise ValueError('Android build-tools with apksigner and aapt missing')
-    return max(candidates, key=lambda p: tuple(map(int, re.findall(r'\d+', p.name))))
+    tools = Path(sdk) / 'build-tools' / VERIFY_BUILD_TOOLS
+    if not all((tools / name).is_file() for name in ('apksigner', 'aapt')):
+        raise ValueError(f'Install Android build-tools;{VERIFY_BUILD_TOOLS} for signature verification')
+    return tools
 
 def verify_apk(path):
     tools = sdk_tools()
-    output = subprocess.run([str(tools / 'apksigner'), 'verify', '--print-certs', str(path)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout
-    sha1, sha256 = parse_signers(output)
+    print(f'APK verifier: Android Build Tools {VERIFY_BUILD_TOOLS}')
+    output = subprocess.run([str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(path)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout
+    # The CLI must verify cryptographically and report exactly one signer.
+    # No fallback to unverified certificate extraction or newer CLI formats.
+    counts = re.findall(r'^Number of signers:[ \t]*(\d+)[ \t]*$', output, re.M)
+    if counts != ['1']:
+        raise ValueError('APK must report exactly one verified signer')
+    try:
+        sha1, sha256 = parse_signers(output)
+    except ValueError:
+        # Only emit signer labels, not arbitrary command output or secrets.
+        labels = [line.split('digest:', 1)[0].strip() for line in output.splitlines() if 'certificate SHA-' in line and 'digest:' in line]
+        print('Certificate labels: ' + (', '.join(labels) if labels else '(none)'))
+        raise
     check_sha(sha256, expected())
     badging = subprocess.run([str(tools / 'aapt'), 'dump', 'badging', str(path)], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True).stdout
     match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", badging, re.M)

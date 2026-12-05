@@ -27,7 +27,12 @@ jobs:
         run: |
           java -version
           flutter config --jdk-dir "$JAVA_HOME"
-      - name: Test certificate verification
+      - name: Install pinned APK verifier and fixture platform
+        run: |
+          sdkmanager "build-tools;36.0.0" "platforms;android-36"
+      - name: Test certificate verification with actual signed fixture APK
+        env:
+          SITECAM_TEST_ANDROID_TOOLS: '1'
         run: python3 test/native/test_verify_signing.py
       - name: Check key and build release
         env:

@@ -82,3 +82,10 @@ Tab Variables > New repository variable:
 - Giai nen goi Flutter, sao chep ca .github/workflows (cac file moi, khong thay build.yml cu), commit va push len main; chay Run workflow moi, khong Re-run jobs cua commit cu.
 - Kiem tra buoc Select JDK 21 for Flutter and Gradle, 29 tests, Gradle assembleRelease, Verify actual release APK before upload, artifact. Chua co build APK thuc te tai moi truong tao goi.
 - Chua go APK cu truoc khi kiem tra backup, khoi phuc thu tren thiet bi khac neu co the, va xac minh APK moi.
+
+## V8.3.3 - APK verifier hotfix (sau JDK 21)
+- Run #3 da qua buoc build Release, dung o buoc doc chu ky APK. Kha nang cao do dinh dang apksigner moi; chua co raw output de xac nhan.
+- Co dinh rieng cong cu xac minh Build Tools 36.0.0, khong thay Gradle/Flutter runtime. Workflow cai cong cu va platform Android 36 cho APK mau, ky bang khoa tam, xac minh dung/sai SHA-256 va tu choi APK chua ky truoc khi build that. Giu kiem tra Lint, Flutter test, package va debuggable.
+- Giu 4 Secrets, variable, OAuth va JDK 21. Giai nen goi Flutter, cap nhat ca .github/workflows, giu build.yml. Commit va Push origin, chay Run workflow moi tren main, khong Re-run jobs cu.
+- Tai sitecam-android-fixed-signature chi sau khi Verify actual release APK before upload xanh. Doi chieu signing-report.txt. Khong go APK cu khi chua sao luu va thu khoi phuc an toan.
+- Kiem thu local: 6 Python tests dat, 1 fixture Android SDK chua chay; 18 kiem tra man trap dat. Chua build APK hay ky bang khoa cua nguoi dung tai day.

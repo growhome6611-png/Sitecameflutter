@@ -1,5 +1,8 @@
 # Sitecam Flutter V8.3.3 – Fixed signing release
 
+**V8.3.3 APK verifier hotfix:** GitHub run #3 completed Release compilation on JDK 21 but the certificate-output parser failed. Build Tools 37 changes signer labels; the previous verifier selected the highest installed revision, so this is a likely cause (raw apksigner output was not logged). Pin only verification tools to stable 36.0.0, require successful cryptographic verification, one reported signer with both digests, exact expected SHA-256, package and non-debuggable APK. CI installs the pinned tools and Android 36 fixture platform and tests a real signed disposable APK before exposing release secrets or building Sitecam. Missing tools, unsupported output, wrong signer or failed verification stop publishing. No runtime changes, no key/OAuth changes, no disabling Lint or tests. Local results: six Python tests passed, real Android-tool fixture skipped because SDK unavailable; 18 shutter policy checks passed. Actual CI/fixture and release signature are not yet verified.
+
+
 **V8.3.3 JDK 21 hotfix:** GitHub run #2 passed 29 Flutter tests but Android Lint crashed on JDK 17 in `camera_android:lintVitalAnalyzeRelease` (`JavaDocParser`, `List.removeLast`). Use Temurin 21 and explicitly select it in Flutter in the supplied signed and verification workflows. Android Lint, all tests, signing checks, application version and runtime source remain unchanged. The existing user `build.yml` (debug) is not included or replaced. Google documents the corresponding AGP issue 522845800 as fixed in AGP 9.3.2; the JDK change avoids changing the generated Gradle/AGP versions in this hotfix. Full APK build must be verified on GitHub; not run locally.
 
 
